@@ -26,7 +26,7 @@ Verified directly on this machine on 2026-12-03 (`Linux 6.8.0-151-generic`, Ubun
 
 ### 1. `pps-ite-cir` — Baseband PPS capture on `ITE8708` CIR (IRQ 11)
 
-**Viability:** Highest-value custom module ($0 external hardware, expected ~5–15 µs jitter if the front-panel IR receiver is disconnected and a 3.3 V baseband PPS pulse is wired into the CIR input trace).
+**Viability:** Highest-value custom module ($1–$5 external hardware; expected ~5–15 µs jitter with direct baseband wiring or ~15–40 µs with a non-invasive shrouded 38 kHz optical emitter). Full wiring diagrams, parts lists, and phased bring-up plan are in [cir-pps.md](cir-pps.md).
 
 #### Intent
 Replace the stock `ite-cir` remote-control driver on PNP device `ITE8708` (`00:01`, I/O `0x3e0–0x3e7`, IRQ 11) with a dedicated Linux PPS client driver that exposes `/dev/ppsN` directly to `chrony` (`refclock PPS /dev/pps0`) without the stock driver's 17-byte (~1.18 ms) RX FIFO buffering or userspace `/dev/lirc0` scheduling delay.
