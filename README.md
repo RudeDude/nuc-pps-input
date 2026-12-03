@@ -17,7 +17,7 @@ Hardware inventory and pulse-per-second (PPS) / PTP feasibility record for this 
 
 ## Viable PPS / precision timing options
 
-Assumes a GNSS receiver with an exposed 1PPS pin, that writing a custom DKMS kernel module is low effort (Secure Boot is disabled and headers/DKMS are already installed), and that building simple R/C or discrete logic interface circuits is cheap and easy. Rows are ordered roughly from tightest timing to loosest.
+Assumes a GNSS receiver with an exposed 3.3 V 1PPS pin—specifically the **SparkFun GPS Breakout - NEO-M9N, SMA (Qwiic)** ([GPS-17285](https://www.sparkfun.com/sparkfun-gps-breakout-neo-m9n-sma-qwiic.html): 30 ns RMS `TIMEPULSE`, native 3.3 V CMOS `PPS` header pin, configurable pulse width/polarity via `UBX-CFG-VALSET`, USB-C CDC-ACM `1546:01a9`)—that writing a custom DKMS kernel module is low effort (Secure Boot is disabled and headers/DKMS are already installed), and that building simple R/C or discrete logic interface circuits is cheap and easy. Rows are ordered roughly from tightest timing to loosest.
 
 | Approach | Expected Jitter | Cost / Effort |
 |---|---|---|

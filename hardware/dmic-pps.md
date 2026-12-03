@@ -1,6 +1,6 @@
 # Digital microphone (DMIC) PPS input
 
-Design for wiring a GNSS 1PPS signal into the NUC7i7BNH's internal 4-pin digital microphone array header (`pcm0c`, Realtek ALC283 on Intel Sunrise Point-LP HD Audio `00:1f.3`) and timestamping it in userspace for `chrony`.
+Design for wiring a GNSS 1PPS signal—specifically targeting the **SparkFun GPS Breakout - NEO-M9N, SMA (Qwiic)** ([GPS-17285](https://www.sparkfun.com/sparkfun-gps-breakout-neo-m9n-sma-qwiic.html), u-blox NEO-M9N: 30 ns RMS / 60 ns 99% `TIMEPULSE`, native 3.3 V CMOS `PPS` header pin, USB-C CDC-ACM `1546:01a9`)—into the NUC7i7BNH's internal 4-pin digital microphone array header (`pcm0c`, Realtek ALC283 on Intel Sunrise Point-LP HD Audio `00:1f.3`) and timestamping it in userspace for `chrony`.
 
 Statements follow the repository's provenance convention:
 
@@ -55,9 +55,9 @@ Uses `DMIC_CLK` directly to generate a guaranteed zero-DC `0101...` idle bitstre
 - **U1 (÷2 toggle flip-flop):** `74LVC1G74` (SMD) or `74HC74` (DIP, easy to hand-solder on perfboard; runs at 3.3 V).
 - **U2 (2-input OR gate):** `74LVC1G32` (5.5 V-tolerant inputs even at 3.3 V VCC) or `74HC32` (DIP; add a voltage divider if GNSS PPS is 5 V).
   - *Single-IC variant:* Omit U2 and pull U1's active-low `PRE#` pin LOW via a `2N7002` N-MOSFET + 10 kΩ pull-up when active-high 1PPS asserts.
-- **Passives:** 1× 0.1 µF ceramic decoupling capacitor (across VCC/GND), 1× 220 Ω series resistor on `DMIC_DAT`, 1× 10 kΩ pull-down on the 1PPS input (plus a 1 kΩ / 2 kΩ divider if using 5 V PPS with `74HC`).
+- **Passives:** 1× 0.1 µF ceramic decoupling capacitor (across VCC/GND), 1× 220 Ω series resistor on `DMIC_DAT`, 1× 10 kΩ pull-down on the 1PPS input. (No 5 V voltage divider is needed with the SparkFun NEO-M9N, whose `PPS` header pin is native 3.3 V CMOS.)
 
-#### Circuit diagram (3.3 V logic)
+#### Circuit diagram (SparkFun NEO-M9N 3.3 V `PPS` → 3.3 V DMIC logic)
 
 ```text
 NUC DMIC Header (Table 18)                         Interface Board (~$2-$5)
@@ -66,16 +66,18 @@ Pin 2 (+3V3_DMIC) ----+----------------------------+-----> U1 VCC, U2 VCC, U1 PR
                       |                            |
                      [0.1uF]                       |
                       |                            |
-Pin 1 (GND) ----------+----+-----------------------+-----> U1 GND, U2 GND, GNSS GND
+Pin 1 (GND) ----------+----+-----------------------+-----> U1 GND, U2 GND, SparkFun GND
                            |
 Pin 3 (DMIC_CLK) ----------|-------> U1 CLK        (U1 D tied to U1 Q_bar: divides CLK by 2)
                            |         U1 Q --------> U2 A
                            |
-GNSS 1PPS (3.3V*) ---------+--[10k to GND]--------> U2 B
-                                                    U2 Y --[220R]---> Pin 4 (DMIC_DAT)
+SparkFun NEO-M9N PPS ------+--[10k to GND]--------> U2 B
+(3.3V CMOS header pin*)                             U2 Y --[220R]---> Pin 4 (DMIC_DAT)
 
-* If GNSS 1PPS is 5 V and U2 is 74HC32 (not 5 V-tolerant), insert a 1 kΩ / 2 kΩ divider
-  before U2 B. If DMIC_CLK measures 1.8 V on the scope, power U1/U2 at 1.8 V (74LVC/74AUP).
+* SparkFun GPS-17285 PPS is native 3.3 V CMOS (default active-high, 100 ms pulse;
+  configurable via UBX-CFG-VALSET CFG-TP-LEN_LOCK_TP1 / CFG-TP-POL_TP1). Its USB-C
+  cable plugs into the NUC for power + gpsd NMEA/UBX. If DMIC_CLK measures 1.8 V on
+  the scope, power U1/U2 at 1.8 V using 5V/3.3V-tolerant 74LVC/74AUP gates.
 ```
 
 #### Timing behavior
