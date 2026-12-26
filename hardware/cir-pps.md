@@ -260,10 +260,14 @@ sudo dkms install -m pps-ite-cir -v 0.1
 
 ### Host tuning and `chrony` integration
 
-1. **Pin IRQ 11 to a dedicated core** (e.g., CPU 2, away from `xhci_hcd` on CPU 0 and `eno1` on CPU 1):
+1. **Keep IRQ 11 on the quieter physical core.** There is no spare core to dedicate: this CPU has two, shared by hyperthread pairs CPU 0+2 and CPU 1+3 (`thread_siblings_list`, 2026-12-26). Interrupt placement also changes between boots: `xhci_hcd` and `eno1` were on CPU 0 and 1 on 2026-12-03, and on CPU 1 and 2 on 2026-12-26. Check first, then put both busy interrupts on one core and IRQ 11 on the other:
    ```bash
-   echo 2 | sudo tee /proc/irq/11/smp_affinity_list
+   grep -E 'xhci_hcd|eno1|ite-cir' /proc/interrupts
+   echo 0 | sudo tee /proc/irq/<xhci_hcd irq>/smp_affinity_list
+   echo 0 | sudo tee /proc/irq/<eno1 irq>/smp_affinity_list
+   echo 3 | sudo tee /proc/irq/11/smp_affinity_list
    ```
+   These settings are lost at reboot, and IRQ numbers other than 11 can change.
 2. **Optional C-state cap** (add `intel_idle.max_cstate=1` to `GRUB_CMDLINE_LINUX_DEFAULT` if deep sleep wakeups add >10 µs tail jitter).
 3. **Verify raw PPS events:**
    ```bash

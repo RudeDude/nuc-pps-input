@@ -1,2 +1,6 @@
 my-session.txt
 
+
+verification/results/
+verification/tools/hda_xtstamp
+verification/tools/cir_probe
