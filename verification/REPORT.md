@@ -154,6 +154,8 @@ The clock's shift matched half of the extra round trip in each 5-minute block:
 
 **The clock moved, not the jack.** The Pi's own clock stayed within 0.2 µs of its GNSS pulse, and between chrony's updates the NUC clock's rate followed the frequency chrony had set (correlation 0.99). An earlier version of this report blamed a slow network. That was wrong.
 
+**Restoring the setting reversed the shift.** `hwstamp_ctl -i eno1 -t 1 -r 1` was run at 15:36:35, and hardware timestamps returned within a second. The pulse had read 102 µs late. From 15:37:35 to 15:44 it read 148 to 160 µs late (one-minute medians), against 156 µs before the fault. No pulses were missed.
+
 - `hwstamp_ctl -i eno1` shows the setting: `rx_filter 1` is right for chrony, `12` is PTP only.
 - `ptp4l` must use `hwts_filter full` on this machine. See `ptp/`.
 - `trial_check.py` ignores periods without hardware timestamps.
@@ -220,6 +222,5 @@ The errors listed in [REVIEW.md](REVIEW.md) and the findings above were applied 
 | Change | How to undo |
 |---|---|
 | `jack-ppsd` service, chrony refclock and codec model setting | See `jack-ppsd/README.md` |
-| `eno1` timestamp filter, changed by the `ptp4l` run in finding 7 | `sudo hwstamp_ctl -i eno1 -t 1 -r 1`, or restart chrony |
 | Mixer levels | After undoing the above: `sudo alsactl -f verification/results/03-mixer-before.state restore 0` |
 | Fast polling of the LAN server (`minpoll 0 maxpoll 2` in `chrony.conf`) | Remove those two options and restart chrony. Before, the server was listed twice, once with `minpoll 5` and once with the defaults |
