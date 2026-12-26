@@ -1,6 +1,6 @@
 # Verification report, 2026-12-26
 
-**Recommendation: build the PPS input on the front headset jack.** It needs no custom kernel module, no soldering inside the case and no opened case. A test edge played by another computer was timed to 5 ns RMS, and reopening the audio device did not change the delay by a measurable amount. The fixed delay and a real GNSS pulse are still untested.
+**Recommendation: build the PPS input on the front headset jack.** It needs no custom kernel module, no soldering inside the case and no opened case. A test edge played by another computer was timed to 5 ns RMS, and reopening the audio device did not change the delay by a measurable amount. Real GNSS pulses were then timed to about 20 ns RMS, including the receiver's own jitter. The fixed delay is still unknown.
 
 Host: Intel NUC7i7BNH, Realtek ALC283 (subsystem `8086:2068`), Ubuntu 6.8.0-163-generic, chrony 4.5. The plan is in [PLAN.md](PLAN.md) and the claims under test are in [REVIEW.md](REVIEW.md). Raw outputs stay in `verification/results/`, which git ignores.
 
@@ -113,9 +113,26 @@ A TV remote repeats its code every 45.1 ms, and each repeat restarts the receive
 
 The fixed delay through the IR receiver is unknown. Reproduce with `cir_jitter.sh` and `cir_jitter.py`.
 
+## Finding 6: real GNSS pulses work through the jack
+
+The NEO-M9N's PPS drove the jack through 5.1 kΩ and 1 kΩ, with no capacitor, while staying connected to the Pi.
+
+| Measurement, 100 s | Result |
+|---|---|
+| Pulses timed | 100 of 100 |
+| Polarity and width found | not inverted, 100.0 ms |
+| Step | 28.7% of full scale (24 to 34% predicted) |
+| Pulse to pulse, on the audio clock | **19.5 ns RMS** |
+| Same, over 100 s with smooth drift removed | 21.8 ns RMS, worst 71 ns |
+| Pulse against the LAN-steered system clock | 156.4 µs late on average, wandering 154.6 to 158.4 µs |
+
+The jitter includes the GNSS receiver's own. The jack alone gave 3 to 5 ns on the bench. The step size implies an input resistance of about 4.7 kΩ.
+
+**The 156 µs is not the jack's delay.** It is that delay plus the system clock's own error from the LAN, and the two cannot be separated with this setup.
+
 ## Build plan
 
-**1. Input circuit.** Do not connect the PPS pin directly. Calculated from the measured full scale, not yet built:
+**1. Input circuit.** Do not connect the PPS pin directly. The version without a capacitor, below, is built and works. This one is calculated only:
 
 ```text
 PPS 3.3 V ── 4.7 kΩ ──┬── 1 µF film ── tip
@@ -123,13 +140,19 @@ PPS 3.3 V ── 4.7 kΩ ──┬── 1 µF film ── tip
 GND ──────────────────┴─────────────── sleeve
 ```
 
-The step would be about 0.41 to 0.58 V, or 26 to 36% of full scale, for an input resistance of 2 kΩ or more, which has not been measured. Bench edges of 22% and 42% both worked. It draws about 0.6 mA from the PPS pin. Leave the ring unconnected, and put the resistors at the receiver end of the cable.
+The step would be about 0.49 V, or 31% of full scale, for the input resistance of 4.7 kΩ found in finding 6. Bench edges of 22% and 42% both worked. It draws about 0.6 mA from the PPS pin. Leave the ring unconnected, and put the resistors at the receiver end of the cable.
+
+**Without a capacitor:** 5.1 kΩ in place of 4.7 kΩ, 1 kΩ, and a direct wire to the tip works, see finding 6. The bench tests used a plain cable with no capacitor. The NUC probably has its own, because the same contacts also drive headphones, but that has not been confirmed. The daemon handled simulated droop time constants from 1 ms to 1 s; the bench recordings showed about 19 ms.
 
 **2. PPS source.** Use the NEO-M9N. One pulse output should be able to drive both the Pi's GPIO and this light load, which keeps the Pi running as an independent check. The u-blox 7 stick would need soldering and has more jitter.
+
+The receiver already corrects for its antenna cable: `CFG-TP-ANT_CABLEDELAY` is 40 ns. The pulse reaching the jack and the Pi includes that correction, so do not add it again in chrony or the daemon. Change it if the antenna cable changes. Do not put the jack's delay in the receiver's user delay setting, because that would also shift the Pi's pulse.
 
 **3. Daemon.** Built, see finding 4. Still to do: a systemd service, and making the codec model setting survive a reboot. Leave out chrony's `lock` option; the NTP sources number the seconds.
 
 **4. Trial.** Run it as `noselect` for at least a day and judge jitter from `refclocks.log`.
+
+Started 2026-12-26 at 13:58. In the first 275 s no pulse was missed. Pulse to pulse, the raw offset scattered by several hundred ns, because chrony was correcting the system clock. With its pending corrections removed, and away from its updates, the scatter was 28 ns RMS. Use that column of `refclocks.log` ("Cooked offset") to judge jitter. The LAN-steered system clock wandered by 7 to 13 µs RMS against the pulses, just after a chrony restart.
 
 **5. Fixed delay.** This decides real accuracy. The Pi over the LAN cannot provide it: the round trip is 430 µs, so a constant error could reach about 215 µs. Use a second input fed from the same receiver, such as a borrowed I210, or an oscilloscope method.
 

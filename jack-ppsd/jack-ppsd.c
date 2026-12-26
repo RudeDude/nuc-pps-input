@@ -119,7 +119,7 @@ static long n_ok, n_bad;
 static int64_t last_good_total;
 static double st_amp, st_match;		/* sums since the last status line */
 static long st_n;
-static double st_t[3], st_d2;
+static double last_gap, st_d2;	/* jitter, on the audio clock: chrony steers the system clock */
 static long st_nd2;
 static double st_peak[2];
 static long st_clip;
@@ -147,7 +147,7 @@ static void reset_stream(void)
 		nlearnt = 0;
 	have_last = misses = 0;
 	last_good_total = 0;
-	st_t[0] = st_t[1] = st_t[2] = 0;
+	last_gap = 0;
 }
 
 static void init_tables(void)
@@ -314,7 +314,7 @@ static int to_system(int64_t n, double frac, int64_t *ns, double *frac_ns)
 
 static void status_line(void)
 {
-	say("pulses: %ld good, %ld rejected; step %.3f of full scale, match %.4f, noise %.1f ns",
+	say("pulses: %ld good, %ld rejected; step %.3f of full scale, match %.4f, jitter %.1f ns",
 	    n_ok, n_bad, st_amp / st_n, st_match / st_n, st_nd2 ? sqrt(st_d2 / st_nd2 / 6) * 1e9 : 0.0);
 	say("levels: left (tip) peak %.1f dBFS, right (ring) peak %.1f dBFS%s",
 	    20 * log10(st_peak[0] + 1e-9), 20 * log10(st_peak[1] + 1e-9),
@@ -369,8 +369,11 @@ static void edge(int64_t p)
 				have_last = 0;	/* the reference itself may be the odd one */
 			return;
 		}
-		if (k > 1)
-			st_t[0] = st_t[1] = st_t[2] = 0;
+		if (k == 1 && last_gap > 0) {
+			st_d2 += (gap - last_gap) * (gap - last_gap);
+			st_nd2++;
+		}
+		last_gap = k == 1 ? gap : 0;
 	}
 	last_n = n;
 	last_frac = frac;
@@ -391,12 +394,6 @@ static void edge(int64_t p)
 	st_n++;
 	st_amp += hi - lo;
 	st_match += match;
-	double phase = fmod((double)(ns % 1000000000) + fns, interval * 1e9) * 1e-9;
-	st_t[0] = st_t[1]; st_t[1] = st_t[2]; st_t[2] = phase + 1;	/* 0 marks empty */
-	if (st_t[0] != 0) {
-		double d2 = st_t[2] - 2 * st_t[1] + st_t[0];
-		if (fabs(d2) < 100e-6) { st_d2 += d2 * d2; st_nd2++; }
-	}
 	if (verbose)
 		say("edge %lld %.4f sys %lld.%03d step %.4f match %.5f", (long long)n, frac,
 		    (long long)ns, (int)(fns * 1000), hi - lo, match);
