@@ -1,0 +1,38 @@
+#!/bin/sh
+# Create, or remove, a virtual clock on top of eno1's PTP clock.
+#
+# chrony uses the card's own clock for its packet timestamps and needs it to run free.
+# PTP needs a clock that follows the system clock. The virtual clock is that second clock:
+# phc2sys sets it and ptp4l serves it, and the card's own clock is left alone.
+# While it exists, the kernel refuses to adjust the card's own clock.
+#
+# Its number is not fixed, so it is written to a file that the other services read.
+SYS=${SYS:-/sys/class/net/eno1/device/ptp}
+ENVFILE=${ENVFILE:-/run/ptp-gm.env}
+
+for card in "$SYS"/ptp[0-9]*; do break; done
+if [ ! -e "$card/n_vclocks" ]; then
+	echo "no PTP clock with virtual clock support in $SYS"
+	exit 1
+fi
+
+case $1 in
+start)
+	[ "$(cat "$card/n_vclocks")" -gt 0 ] || echo 1 > "$card/n_vclocks" || exit 1
+	for virtual in "$card"/ptp[0-9]*; do break; done
+	if [ ! -d "$virtual" ]; then
+		echo "the kernel did not create a virtual clock on ${card##*/}"
+		exit 1
+	fi
+	echo "PHC_INDEX=${virtual##*/ptp}" > "$ENVFILE" || exit 1
+	echo "PTP uses ${virtual##*/}, a virtual clock on ${card##*/}"
+	;;
+stop)
+	rm -f "$ENVFILE"
+	echo 0 > "$card/n_vclocks"
+	;;
+*)
+	echo "usage: ptp-gm-clock start|stop"
+	exit 2
+	;;
+esac

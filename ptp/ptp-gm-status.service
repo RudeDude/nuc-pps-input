@@ -1,9 +1,11 @@
 [Unit]
 Description=Tell PTP clients which time source the NUC is following
 Wants=ptp4l-gm.service
-After=ptp4l-gm.service
+Requires=ptp-gm-clock.service
+After=ptp-gm-clock.service ptp4l-gm.service
 
 [Service]
+EnvironmentFile=/run/ptp-gm.env
 ExecStart=/usr/local/sbin/ptp-gm-status
 Restart=always
 RestartSec=5

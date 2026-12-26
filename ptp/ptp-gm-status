@@ -1,37 +1,62 @@
 #!/bin/sh
-# Keep ptp4l's announcements honest: ask chrony what it is following and pass that on.
-# chrony picks the best source by itself. This only reports the choice to PTP clients.
+# Keep ptp4l's announcements honest. Every 15 s, check two things and pass the result on:
+#   - what chrony is following. chrony picks the best source by itself.
+#   - that the clock ptp4l serves really is the system clock plus 37 s (TAI).
 #
 #   GPSJ (headset jack)   class 6,   within 250 us, GNSS
 #   an NTP server         class 248, within 1 ms,   NTP
-#   nothing               class 248, unknown,       free running
+#   anything wrong        class 248, unknown,       free running
 #
 # After the jack's fixed delay is measured, GPSJ_ACCURACY can be improved:
 #   0x28 = 250 us, 0x27 = 100 us, 0x25 = 10 us, 0x23 = 1 us, 0x21 = 100 ns
 GPSJ_ACCURACY=${GPSJ_ACCURACY:-0x28}
+MAX_ERROR=${MAX_ERROR:-20000}		# ns between the served clock and the system clock
 CHRONYC=${CHRONYC:-chronyc}
 PMC=${PMC:-pmc -u -b 0}
+PHC_CTL=${PHC_CTL:-phc_ctl -q}
 EVERY=${EVERY:-15}
 
 last=
 while :; do
 	# CSV fields: 2 = source name, 14 = leap status
 	now=$($CHRONYC -n -c tracking 2>/dev/null | awk -F, '
-		$14 == "" || $14 == "Not synchronised" { print "none"; exit }
+		$14 == "" || $14 == "Not synchronised" { exit }
 		$2 == "GPSJ" { print "GPSJ"; exit }
 		{ print "NTP" }')
+	[ -n "$now" ] || now="nothing: chrony is not synchronised"
+
+	# "offset from CLOCK_REALTIME is -37000000012ns": the served clock is that far ahead.
+	error=$($PHC_CTL "/dev/ptp$PHC_INDEX" cmp 2>&1 |
+		sed -n 's/.*offset from CLOCK_REALTIME is \(approximately \)\{0,1\}\(-\{0,1\}[0-9]\{1,\}\)ns.*/\2/p')
+	detail=
+	if [ -z "$error" ]; then
+		now="nothing: /dev/ptp$PHC_INDEX cannot be read"
+	else
+		error=$((error + 37000000000))
+		if [ "$error" -gt "$MAX_ERROR" ] || [ "$error" -lt "-$MAX_ERROR" ]; then
+			now="nothing: /dev/ptp$PHC_INDEX does not follow the system clock"
+			detail=" (off by $error ns, check phc2sys-gm)"
+		fi
+	fi
+
 	case $now in
 	GPSJ) set -- 6   "$GPSJ_ACCURACY" 1 0x20 ;;
 	NTP)  set -- 248 0x29 1 0x50 ;;
-	*)    now=none; set -- 248 0xFE 0 0xA0 ;;
+	*)    set -- 248 0xfe 0 0xa0 ;;
 	esac
-	# Sent every time, because ptp4l forgets it when it restarts.
-	if $PMC "SET GRANDMASTER_SETTINGS_NP clockClass $1 clockAccuracy $2 offsetScaledLogVariance 0xFFFF currentUtcOffset 37 leap61 0 leap59 0 currentUtcOffsetValid 1 ptpTimescale 1 timeTraceable $3 frequencyTraceable $3 timeSource $4" 2>&1 |
+	# ptp4l forgets this when it restarts, so look every time. Send it only if it differs:
+	# each change makes ptp4l choose the grandmaster again.
+	want="$1 $(echo "$2" | tr A-F a-f) $4"
+	have=$($PMC "GET GRANDMASTER_SETTINGS_NP" 2>/dev/null | awk '
+		$1 == "clockClass" { c = $2 } $1 == "clockAccuracy" { a = $2 } $1 == "timeSource" { s = $2 }
+		END { if (c != "") print c, a, s }')
+	if [ "$have" = "$want" ] ||
+		$PMC "SET GRANDMASTER_SETTINGS_NP clockClass $1 clockAccuracy $2 offsetScaledLogVariance 0xffff currentUtcOffset 37 leap61 0 leap59 0 currentUtcOffsetValid 1 ptpTimescale 1 timeTraceable $3 frequencyTraceable $3 timeSource $4" 2>&1 |
 		grep -q 'RESPONSE MANAGEMENT GRANDMASTER_SETTINGS_NP'
 	then result="announcing clock class $1, accuracy $2, source $now"
-	else result="ptp4l is not answering"
+	else result="ptp4l is not answering" detail=
 	fi
-	[ "$result" = "$last" ] || echo "$result"
+	[ "$result" = "$last" ] || echo "$result$detail"
 	last=$result
 	sleep "$EVERY"
 done

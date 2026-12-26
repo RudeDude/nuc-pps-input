@@ -70,7 +70,8 @@ A Windows computer played a 1 kHz tone on one channel and 10 pulses per second o
 | Edge jitter, half-height crossing | 34.9 ns RMS, mostly sub-sample position error |
 | Delay step at each of 11 reopens | 6.4 ns sd, largest 14 ns |
 | Same analysis with no reopen | 6.4 ns sd, largest 16 ns |
-| Residual wander over 60 s, cubic drift removed | 24.5 ns RMS (55 ns RMS across 12 opens, quadratic drift removed) |
+| Slow wander of both computers' clocks over 60 s, cubic drift removed | 24.5 ns RMS |
+| Same, over the 12 recordings of the reopen test, quadratic drift removed | 55 ns RMS |
 
 The analysis was checked on simulated recordings and recovered known delay steps of 42 ns and 5208 ns.
 
@@ -196,13 +197,15 @@ The step would be about 0.49 V, or 31% of full scale, for the input resistance o
 
 The receiver already corrects for its antenna cable: `CFG-TP-ANT_CABLEDELAY` is 40 ns. The pulse reaching the jack and the Pi includes that correction, so do not add it again in chrony or the daemon. Change it if the antenna cable changes. Do not put the jack's delay in the receiver's user delay setting, because that would also shift the Pi's pulse.
 
-**3. Daemon.** Built and running as a service, see `jack-ppsd/`. Starting after a reboot is not tested yet; check that desktop or `gdm` `wireplumber` / `pipewire` sessions do not grab `hw:0,0` during setup.
+**3. Daemon.** Built and running as a service, see `jack-ppsd/`. Starting after a reboot is not tested yet. A desktop sound program could take the device during startup. The daemon now logs that and retries; before, it waited silently.
 
 **4. Trial.** In progress, see finding 7. Let it run for at least a day, then check for missed pulses, slow drift and the effect of temperature.
 
 **5. Fixed delay.** This decides real accuracy. The Pi over the LAN cannot provide it: the round trip is 430 µs, so a constant error could reach about 215 µs. Use a second input fed from the same receiver, such as a borrowed I210, or an oscilloscope method.
 
-**6. PTP.** chrony steers the system clock, `phc2sys` copies it to `ptp0`, and `ptp4l` serves it on `eno1`. The files and steps are in `ptp/`. The chain was rehearsed with a simulated pulse and software timestamps: chrony followed `GPSJ`, `ptp4l` became grandmaster, and both fell back correctly when the pulse stopped. Hardware timestamps shared between chrony and `ptp4l` are still untested: `chronyd` assumes a NIC clock used with `hwtimestamp` runs free (`chrony.conf(5)`), while `phc2sys` steps `ptp0` by +37 s and steers it. Verify both steady state and fallback on the live NIC, or put PTP on a virtual PHC (`/sys/class/ptp/ptp0/n_vclocks`).
+**6. PTP.** chrony steers the system clock, `phc2sys` copies it to a virtual clock on `eno1`, and `ptp4l` serves that. The files and steps are in `ptp/`. chrony's manual says it assumes the card's own clock runs free, and that a PTP daemon should use a virtual clock instead. An earlier version of the files steered the card's own clock.
+
+The chain was rehearsed with a simulated pulse and software timestamps. chrony followed `GPSJ`, `ptp4l` became grandmaster, and both fell back correctly when the pulse stopped. The announcement also changed to "unknown" when the served clock was made wrong or unreadable. The virtual clock, `phc2sys` and hardware timestamps shared with chrony are still untested, because they need root.
 
 **If the jack fails:** use the DMIC header, whose converter passed stage 1. After that, an I210-T1 over Thunderbolt.
 

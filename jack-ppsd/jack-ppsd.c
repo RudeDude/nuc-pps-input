@@ -570,15 +570,23 @@ static snd_pcm_t *open_pcm(void)
 	snd_pcm_hw_params_t *hw;
 	snd_pcm_sw_params_t *sw;
 	const char *what = "open";
-	int e = snd_pcm_open(&pcm, dev, SND_PCM_STREAM_CAPTURE, 0);
+	static unsigned failed;			/* opens in a row */
+
+	/* Without NONBLOCK this would wait, silently, while another program has the device. */
+	int e = snd_pcm_open(&pcm, dev, SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK);
 
 	if (e < 0) {
-		say("%s: %s", dev, snd_strerror(e));
+		if (failed++ % 12 == 0)		/* the callers retry every 5 s: log once a minute */
+			say("cannot open %s: %s, still trying", dev, snd_strerror(e));
 		return NULL;
 	}
+	if (failed)
+		say("opened %s after %u failed tries", dev, failed);
+	failed = 0;
 	snd_pcm_hw_params_alloca(&hw);
 	snd_pcm_sw_params_alloca(&sw);
 #define TRY(x) if (what = #x, (e = (x)) < 0) goto fail
+	TRY(snd_pcm_nonblock(pcm, 0));		/* but reads should wait */
 	TRY(snd_pcm_hw_params_any(pcm, hw));
 	TRY(snd_pcm_hw_params_set_access(pcm, hw, SND_PCM_ACCESS_RW_INTERLEAVED));
 	TRY(snd_pcm_hw_params_set_format(pcm, hw, SND_PCM_FORMAT_S32_LE));

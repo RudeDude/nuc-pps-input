@@ -2,13 +2,15 @@
 Description=PTP grandmaster on eno1
 Documentation=man:ptp4l(8)
 Wants=network-online.target phc2sys-gm.service
+Requires=ptp-gm-clock.service
 # phc2sys-gm only counts as started once chrony is synchronised.
-After=network-online.target phc2sys-gm.service
+After=network-online.target ptp-gm-clock.service phc2sys-gm.service
 
 [Service]
-# Give phc2sys time to set the card's clock before anyone is told the time.
+EnvironmentFile=/run/ptp-gm.env
+# Give phc2sys time to set the clock before anyone is told the time.
 ExecStartPre=/usr/bin/sleep 5
-ExecStart=/usr/sbin/ptp4l -f /etc/linuxptp/ptp4l-gm.conf -i eno1
+ExecStart=/usr/sbin/ptp4l -f /etc/linuxptp/ptp4l-gm.conf -i eno1 --phc_index=${PHC_INDEX}
 Restart=always
 RestartSec=5
 

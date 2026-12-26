@@ -1,0 +1,13 @@
+[Unit]
+Description=Virtual PTP clock on eno1
+Wants=sys-subsystem-net-devices-eno1.device
+After=sys-subsystem-net-devices-eno1.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ptp-gm-clock start
+ExecStop=/usr/local/sbin/ptp-gm-clock stop
+
+[Install]
+WantedBy=multi-user.target

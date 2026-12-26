@@ -45,7 +45,20 @@ sudo ./jack-ppsd -v -t 120
 
 After about 25 seconds it should report that it learnt the pulse shape, then print a line for each pulse. Look for a step between about 0.1 and 0.5 of full scale and no `CLIPPING`.
 
-**Desktop audio daemons.** `jack-ppsd` needs exclusive capture access to `hw:0,0` (`ALC283 Analog`), and during setup it closes the PCM stream for several seconds while switching `Capture Source`. If a desktop or `gdm` session's `wireplumber` / `pipewire` holds `hw:0,0` open (`Device or resource busy`) or changes `Capture Source`, stop it for a manual test or disable the onboard analog audio profile in WirePlumber so it leaves `hw:0` alone at boot and login.
+### Desktop sound programs
+
+Only one program at a time can record from `hw:0,0`. `jack-ppsd` also closes the device for several seconds while it sets up the jack, so another program could take it then.
+
+- **While running:** WirePlumber and PipeWire ran beside `jack-ppsd` for the first hours of the trial, and no pulse was lost.
+- **At boot:** not tested yet.
+- **If the device is taken,** the log says `cannot open hw:0,0: Device or resource busy, still trying`, and the daemon retries every 5 seconds. The copy installed for the trial is older: it waits without logging anything.
+
+To see who has it, and to free it from your own desktop session:
+
+```bash
+sudo fuser -v /dev/snd/pcmC0D0c
+systemctl --user stop wireplumber
+```
 
 ## Install
 
