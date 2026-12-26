@@ -73,6 +73,8 @@ Then reboot.
 
 ## Before chrony follows it
 
+The steps are in [ptp/README.md](../ptp/README.md). It uses `trial_check.py` to judge the trial and `gpsj-chrony.conf` as the final chrony setting. The reasons:
+
 1. **Set the fixed delay.** chrony's `offset` option cancels it: if pulses read 156 µs late, use `offset 0.000156`. Matching another clock over the LAN also copies that path's error. A second PPS input fed by the same receiver, such as an Intel I210, would measure it properly.
 2. **Remove `noselect`.** Keep at least one NTP server, because the pulse does not say which second it marks. Do not use chrony's `lock` option for this.
 3. **Leave out the antenna cable** if the receiver already corrects for it. This one does (`CFG-TP-ANT_CABLEDELAY` = 40 ns).

@@ -1,0 +1,19 @@
+[Unit]
+Description=Copy the system clock to the eno1 PTP clock
+Documentation=man:phc2sys(8)
+Wants=chrony.service
+After=chrony.service
+
+[Service]
+# Wait, for as long as it takes, until chrony has the clock within 1 ms.
+ExecStartPre=/usr/bin/chronyc waitsync 0 0.001 0 5
+TimeoutStartSec=infinity
+# The system clock is the source (-s) and the card is set from it (-c), 37 s ahead (TAI).
+# -S: the driver sets the card's clock to UTC after a reset. Step it back, do not creep.
+# -u: log one summary line a minute.
+ExecStart=/usr/sbin/phc2sys -s CLOCK_REALTIME -c eno1 -O 37 -S 0.001 -u 60
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -6,7 +6,7 @@ Host: Intel NUC7i7BNH, Realtek ALC283 (subsystem `8086:2068`), Ubuntu 6.8.0-163-
 
 ## Goal
 
-A GNSS-fed Stratum 1 server that can also serve PTP, ideally as steady as the current Raspberry Pi 3 (std-dev 100-138 ns, as reported by Don). The acceptable limit is 10 µs accuracy and 100 µs std-dev. Opening the case is allowed. The headset jack is preferred because others could repeat it.
+A GNSS-fed Stratum 1 server that can also serve PTP, ideally as steady as the current Raspberry Pi 3 (std-dev 100-138 ns from its status page, see finding 8). The acceptable limit is 10 µs accuracy and 100 µs std-dev. Opening the case is allowed. The headset jack is preferred because others could repeat it.
 
 The plan says to stop if stage 4 is accurate enough. That does not apply, because a network source cannot make this a Stratum 1 server.
 
@@ -130,21 +130,51 @@ The jitter includes the GNSS receiver's own. The jack alone gave 3 to 5 ns on th
 
 **The 156 µs is not the jack's delay.** It is that delay plus the system clock's own error from the LAN, and the two cannot be separated with this setup.
 
-## Finding 7: the jack is steadier than the LAN time source
+## Finding 7: the jack exposed a clock error that NTP could not see
 
-A trial started on 2026-12-26 at 13:58, with chrony logging the pulse as `noselect`. In the first 38 minutes it logged 2,291 of 2,291 pulses. At 14:29 the network's round trip to the Pi grew, and it had not recovered when this was written.
+A trial started on 2026-12-26 at 13:58, with chrony logging the pulse as `noselect`. In the first 69 minutes it logged 4,103 of 4,103 pulses, at 23 ns RMS from pulse to pulse.
 
-| | 14:05 to 14:29 | 14:29 to 14:33 | 14:33 to 14:37 |
+At 14:30:47, `ptp4l -i eno1 -m -s -A` was run on the NUC. By default it sets the network card to timestamp PTP packets only, and it does not restore the setting when it exits. From 14:30:48 every NTP reply had a kernel receive timestamp instead of a hardware one. Those come about 105 µs later, all in one direction, so NTP places the clock wrong by half of that.
+
+| | 14:05 to 14:29 | 14:29 to 14:33 | 14:33 to 14:40 |
 |---|---|---|---|
-| LAN round trip, median | about 430 µs | 487 µs | 536 µs |
-| Pulse against the system clock, average | 153 to 158 µs late | 128 µs late | 105 µs late |
-| Same, scatter over 4 minutes | 1.2 to 5.0 µs | 31 µs, over a range of 120 µs | 13 µs |
+| Round trip to the Pi, as measured | about 430 µs | 487 µs | 536 µs |
+| Pulse against the system clock, average | 156 µs late | 128 µs late | 105 µs late |
+| Same, scatter | 3.4 µs | 31 µs, over a range of 120 µs | 12 µs |
 
-**The clock moved, not the jack.** Between chrony's updates, the clock's rate against the pulses followed the frequency chrony had set (113 intervals, correlation 0.99). Pulse to pulse, with clock corrections removed, the scatter was 24 ns RMS before 14:29 (68 samples) and 32 ns after (9 samples).
+The clock's shift matched half of the extra round trip in each 5-minute block:
 
-The average shifted by about 51 µs, close to half of the extra 107 µs of round trip. That is what an extra delay in one direction would cause, though it has not been confirmed. NTP cannot see such an error, but a local pulse can. The cause of the slowdown is not known.
+| From | Clock shift | Half the extra round trip |
+|---|---|---|
+| 14:30 | 43 µs | 45 µs |
+| 14:35 | 49 µs | 53 µs |
+| 14:40 | 44 µs | 46 µs |
+| 14:45 | 60 µs | 52 µs |
+| 14:50 | 61 µs | 51 µs |
 
-To repeat this, use the "Cooked offset" column of `refclocks.log` and skip pulses next to a clock update. The raw column includes chrony's own corrections.
+**The clock moved, not the jack.** The Pi's own clock stayed within 0.2 µs of its GNSS pulse, and between chrony's updates the NUC clock's rate followed the frequency chrony had set (correlation 0.99). An earlier version of this report blamed a slow network. That was wrong.
+
+- `hwstamp_ctl -i eno1` shows the setting: `rx_filter 1` is right for chrony, `12` is PTP only.
+- `ptp4l` must use `hwts_filter full` on this machine. See `ptp/`.
+- `trial_check.py` ignores periods without hardware timestamps.
+
+To repeat the jitter figure, use the "Cooked offset" column of `refclocks.log` and skip pulses next to a clock update. The raw column includes chrony's own corrections.
+
+## Finding 8: a month of history, and what it can show
+
+Both machines record their clock offset every minute, from 2026-11-30.
+
+| Clock offset, standard deviation | Pi | NUC |
+|---|---|---|
+| 30 days to 2026-12-26 | 138 ns | 39.5 µs |
+| Typical day | 128 ns (last 24 hours) | 28 µs (14 to 108 µs) |
+| After fast polling, 11:45 to 13:58 on 2026-12-26 | | 2.7 µs |
+
+**These figures are chrony's estimate of its own error, not the true error.** From 14:33 to 14:40 the NUC's recorded average was 0.7 µs, while the pulses showed that its clock had moved by about 50 µs. The figures are fair for the Pi, which follows a pulse. On the NUC they miss any constant error in the network or its timestamps. Part of the gain from fast polling may also be the estimate shrinking, not the clock improving.
+
+**The path to the Pi was steady.** From 11-27 to 12-25 the daily median round trip was 389 to 438 µs.
+
+**The NUC's crystal looks good enough to follow the jack.** With chrony's corrections undone for a quiet 24 minutes, the clock drifted from a steady rate by about 114 ns over 16 s, which is the refclock's polling interval. That suggests a standard deviation near 100 ns, similar to the Pi. It is an estimate from one short window. The same method did not work on the disturbed period.
 
 ## Build plan
 
@@ -170,7 +200,7 @@ The receiver already corrects for its antenna cable: `CFG-TP-ANT_CABLEDELAY` is 
 
 **5. Fixed delay.** This decides real accuracy. The Pi over the LAN cannot provide it: the round trip is 430 µs, so a constant error could reach about 215 µs. Use a second input fed from the same receiver, such as a borrowed I210, or an oscilloscope method.
 
-**6. PTP.** chrony steers the system clock, `phc2sys` copies it to `ptp0`, and `ptp4l` serves it on `eno1`. Test this together with `hwtimestamp *`, because chrony and `ptp4l` both set the card's timestamp filter.
+**6. PTP.** chrony steers the system clock, `phc2sys` copies it to `ptp0`, and `ptp4l` serves it on `eno1`. The files and steps are in `ptp/`. The chain was rehearsed with a simulated pulse and software timestamps: chrony followed `GPSJ`, `ptp4l` became grandmaster, and both fell back correctly when the pulse stopped. Hardware timestamps shared between chrony and `ptp4l` are still untested.
 
 **If the jack fails:** use the DMIC header, whose converter passed stage 1. After that, an I210-T1 over Thunderbolt.
 
@@ -190,5 +220,6 @@ The errors listed in [REVIEW.md](REVIEW.md) and the findings above were applied 
 | Change | How to undo |
 |---|---|
 | `jack-ppsd` service, chrony refclock and codec model setting | See `jack-ppsd/README.md` |
+| `eno1` timestamp filter, changed by the `ptp4l` run in finding 7 | `sudo hwstamp_ctl -i eno1 -t 1 -r 1`, or restart chrony |
 | Mixer levels | After undoing the above: `sudo alsactl -f verification/results/03-mixer-before.state restore 0` |
 | Fast polling of the LAN server (`minpoll 0 maxpoll 2` in `chrony.conf`) | Remove those two options and restart chrony. Before, the server was listed twice, once with `minpoll 5` and once with the defaults |

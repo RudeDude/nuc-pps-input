@@ -1,0 +1,37 @@
+#!/bin/sh
+# Keep ptp4l's announcements honest: ask chrony what it is following and pass that on.
+# chrony picks the best source by itself. This only reports the choice to PTP clients.
+#
+#   GPSJ (headset jack)   class 6,   within 250 us, GNSS
+#   an NTP server         class 248, within 1 ms,   NTP
+#   nothing               class 248, unknown,       free running
+#
+# After the jack's fixed delay is measured, GPSJ_ACCURACY can be improved:
+#   0x28 = 250 us, 0x27 = 100 us, 0x25 = 10 us, 0x23 = 1 us, 0x21 = 100 ns
+GPSJ_ACCURACY=${GPSJ_ACCURACY:-0x28}
+CHRONYC=${CHRONYC:-chronyc}
+PMC=${PMC:-pmc -u -b 0}
+EVERY=${EVERY:-15}
+
+last=
+while :; do
+	# CSV fields: 2 = source name, 14 = leap status
+	now=$($CHRONYC -n -c tracking 2>/dev/null | awk -F, '
+		$14 == "" || $14 == "Not synchronised" { print "none"; exit }
+		$2 == "GPSJ" { print "GPSJ"; exit }
+		{ print "NTP" }')
+	case $now in
+	GPSJ) set -- 6   "$GPSJ_ACCURACY" 1 0x20 ;;
+	NTP)  set -- 248 0x29 1 0x50 ;;
+	*)    now=none; set -- 248 0xFE 0 0xA0 ;;
+	esac
+	# Sent every time, because ptp4l forgets it when it restarts.
+	if $PMC "SET GRANDMASTER_SETTINGS_NP clockClass $1 clockAccuracy $2 offsetScaledLogVariance 0xFFFF currentUtcOffset 37 leap61 0 leap59 0 currentUtcOffsetValid 1 ptpTimescale 1 timeTraceable $3 frequencyTraceable $3 timeSource $4" 2>&1 |
+		grep -q 'RESPONSE MANAGEMENT GRANDMASTER_SETTINGS_NP'
+	then result="announcing clock class $1, accuracy $2, source $now"
+	else result="ptp4l is not answering"
+	fi
+	[ "$result" = "$last" ] || echo "$result"
+	last=$result
+	sleep "$EVERY"
+done

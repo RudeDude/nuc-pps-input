@@ -25,7 +25,7 @@ The audio chip samples the pulse at 192 kHz. The audio controller latches its ow
 
 - **The fixed delay is unknown.** Pulses read about 156 µs late, but that includes the NUC clock's own error over the LAN. Until the delay is measured, this input is steady but not known to be accurate.
 - Stability over days, temperature, reboots and replugging. A one-day trial started on 2026-12-26, with chrony measuring the pulse but not following it.
-- Serving PTP from the NUC, which is the goal.
+- Serving PTP from the NUC, which is the goal. The files are [ready but not installed](ptp/README.md).
 - Any other machine or audio chip.
 
 The method, every measurement and the caveats are in the [verification report](verification/REPORT.md).
@@ -34,7 +34,7 @@ The method, every measurement and the caveats are in the [verification report](v
 
 - **A Linux driver bug affects hardware audio timestamps above 48 kHz.** At 192 kHz it adds 4.2 µs RMS of error. The daemon corrects it, leaving 2 ns. [Details](verification/REPORT.md#finding-1-the-driver-mis-scales-hardware-audio-timestamps-above-48-khz).
 - **CPU sleep dominates interrupt timing.** Interrupts from the infrared receiver scattered by 83 µs with normal sleep states and 3.3 µs with deep sleep held off. Any interrupt-based PPS on this machine needs that. The jack does not.
-- **The LAN time source is good but not steady.** With fast polling, its standard deviation was about 11 µs. When the network's round trip grew by about 100 µs, the NUC's clock swung over a range of 120 µs and then sat about 50 µs away from where it had been. The pulses stayed steady and showed it.
+- **The jack caught a clock error that NTP could not see.** With fast polling, the LAN time source has a standard deviation of about 11 µs. Then a test run of `ptp4l` changed the network card's timestamp filter, chrony lost its hardware receive timestamps, and the NUC's clock moved by about 50 µs. chrony's own figures showed almost nothing. [Details](verification/REPORT.md#finding-7-the-jack-exposed-a-clock-error-that-ntp-could-not-see).
 
 ## Options compared
 
@@ -73,6 +73,7 @@ If the NUC takes time from a PTP grandmaster, do not let `phc2sys` and `chronyd`
 | Document | Contents |
 |---|---|
 | [jack-ppsd/](jack-ppsd/README.md) | **How to build the input**, the daemon, its tests and the boot files |
+| [ptp/](ptp/README.md) | **Going live**: following the jack as `GPSJ` and serving PTP. Not installed yet |
 | [verification/REPORT.md](verification/REPORT.md) | **What was measured**, with caveats, open questions and next steps |
 | [verification/REVIEW.md](verification/REVIEW.md), [PLAN.md](verification/PLAN.md) | The review of the original designs, and the test plan that followed. Kept as written |
 | [verification/tools/](verification/tools) | The test programs used |
