@@ -81,27 +81,37 @@ What this does not show:
 - behaviour over more than a few minutes
 - total clock error, which adds receiver jitter and the NUC's own drift between pulses
 
+## Finding 4: the daemon works on the live jack
+
+`jack-ppsd/jack-ppsd` sets up the jack, times each pulse and can feed chrony. In a 60 s live run, with the same Windows computer at full volume, it timed 578 of 578 pulses.
+
+| Measurement | Result |
+|---|---|
+| Pulse to pulse, on the audio clock | 2.6 ns RMS |
+| Pulse to pulse, on the system clock | 13.8 ns RMS |
+| Drift over 60 s, on the system clock | 3.6 µs RMS |
+
+The system clock figures are worse because chrony was steering that clock from the LAN. Its rate changed about every 4 s, the polling interval, once by about 7 ppm. This is the wander a local PPS should remove.
+
+**Input level:** a tone measured at 0.572 V AC (0.81 V peak) read -5.9 dBFS, so full scale is about **1.6 V peak** at 0 dB gain. It depends on the multimeter being accurate at 1 kHz.
+
+The daemon also passed 12 simulated tests with known answers (`jack-ppsd/test_ppsd.py`). Pulses sent to a private chrony 37.250 µs late were logged at -37.230 µs, which confirms the sign.
+
 ## Build plan
 
-**1. Input circuit.** Do not connect the PPS pin directly. A starting point, calculated but not built:
+**1. Input circuit.** Do not connect the PPS pin directly. Calculated from the measured full scale, not yet built:
 
 ```text
-PPS 3.3 V ── 10 kΩ ──┬── 1 µF film ── tip
-                     1 kΩ
-GND ─────────────────┴──────────────── sleeve
+PPS 3.3 V ── 4.7 kΩ ──┬── 1 µF film ── tip
+                      1 kΩ
+GND ──────────────────┴─────────────── sleeve
 ```
 
-This gives a step of about 0.3 V and draws about 0.3 mA. First measure the input's full-scale voltage and resistance, then adjust.
+The step would be about 0.41 to 0.58 V, or 26 to 36% of full scale, for an input resistance of 2 kΩ or more, which has not been measured. Bench edges of 22% and 42% both worked. It draws about 0.6 mA from the PPS pin. Leave the ring unconnected, and put the resistors at the receiver end of the cable.
 
 **2. PPS source.** Use the NEO-M9N. One pulse output should be able to drive both the Pi's GPIO and this light load, which keeps the Pi running as an independent check. The u-blox 7 stick would need soldering and has more jitter.
 
-**3. Daemon.** Adapt the design in `hardware/dmic-pps.md`:
-
-- capture at 192 kHz and use `T_edge = T_sys + (N_edge/fs - T_aud') + constant`
-- match the whole edge against an averaged template
-- send chrony `T_edge - floor(T_edge)` with `pulse = 1`, computed at full precision
-- leave out `lock`; the NTP sources number the seconds
-- repeat the steps in finding 2 after every boot and replug
+**3. Daemon.** Built, see finding 4. Still to do: a systemd service, and making the codec model setting survive a reboot. Leave out chrony's `lock` option; the NTP sources number the seconds.
 
 **4. Trial.** Run it as `noselect` for at least a day and judge jitter from `refclocks.log`.
 
@@ -116,7 +126,7 @@ This gives a step of about 0.3 V and draws about 0.3 mA. First measure the input
 - **Earlier work exists.** `ntpd` has long had [audio reference clock drivers](https://www.eecis.udel.edu/~mills/ntp/html/audio.html). A search summary also described a 2009 time-nuts thread that suggests feeding 1PPS to a sound card channel and interpolating to under 1 µs. The original posts could not be opened, so find and read them before citing.
 - **What may be new** is combining this with hardware cross-timestamps, so that the edge time does not depend on software delays. A few searches found no example, which is not proof.
 - **One machine only.** Repeat on another NUC, and on another codec if possible.
-- **Tools:** `hda_xtstamp.c`, `jack_test.sh`, `jack_rec.c`, `jack_timing.py` and `make_timing_wav.py` in `verification/tools/`.
+- **Tools:** `hda_xtstamp.c`, `jack_test.sh`, `jack_rec.c`, `jack_timing.py` and `make_timing_wav.py` in `verification/tools/`, and the daemon in `jack-ppsd/`.
 
 ## Repository corrections still to make
 
@@ -130,6 +140,7 @@ This gives a step of about 0.3 V and draws about 0.3 mA. First measure the input
 |---|---|
 | Codec model `dell-headset-multi` | Reboot |
 | Mixer levels | After the reboot: `sudo alsactl -f verification/results/03-mixer-before.state restore 0` |
-| Fast polling of the LAN server | `sudo systemctl restart chrony` |
 
-The login screen's `wireplumber` is running again. It has to be stopped before each jack test.
+Fast polling of the LAN server (`minpoll 0 maxpoll 2`) is now permanent in `chrony.conf`. Before, the server was listed twice, once with `minpoll 5` and once with the defaults. To undo it, remove those two options and restart chrony.
+
+The login screen's `wireplumber` is running again. The daemon worked with it running. It only has to be stopped while the codec model is being changed.

@@ -55,6 +55,17 @@ def edges(x, off, b):
     f = lambda n: off + b * np.asarray(n) / FS
     return f(cross), f(np.array(pos) + tau)
 
+def jumps(T, E, fit=1.5):
+    """Step in delay across each gap: straight lines fitted either side, met mid-gap."""
+    out = []
+    for i in range(len(T) - 1):
+        m = (T[i][-1] + T[i + 1][0]) / 2
+        l = T[i] > T[i][-1] - fit; r = T[i + 1] < T[i + 1][0] + fit
+        a = np.polyval(np.polyfit(T[i][l] - m, E[i][l], 1), 0)
+        b = np.polyval(np.polyfit(T[i + 1][r] - m, E[i + 1][r], 1), 0)
+        out.append((b - a + .5 / F0) % (1 / F0) - .5 / F0)
+    return np.array(out) * 1e9
+
 def opens_scatter(T, E):
     """Per-open mean time error, with a smooth player-clock model removed."""
     t = np.array([v.mean() for v in T]); e = np.unwrap([v.mean() for v in E], period=1 / F0)
@@ -71,27 +82,33 @@ def main(longp, reop):
     r = E - np.polyval(np.polyfit(T, E, 3), T)
     print(f"tone, {len(T)} blocks of 0.1 s: residual {r.std()*1e9:.1f} ns rms, worst {np.abs(r).max()*1e9:.1f} ns"
           f"; block-to-block {np.diff(E, 2).std()/np.sqrt(6)*1e9:.1f} ns")
-    model = np.polyfit(T, E, 3)
     for name, t in zip(("half-height crossing", "matched edge"), edges(x, a, b)):
-        src = t - np.polyval(model, t)                # to player time
-        n = np.round((src - src[0]) / TP); e = src - src[0] - n * TP
-        e -= np.polyval(np.polyfit(t - t[0], e, 1), t - t[0])
+        ok = (t > T[0]) & (t < T[-1]); t = t[ok]
+        src = t - np.interp(t, T, E)                  # to player time, via the tone beside each edge
+        n = np.round((src - src[0]) / TP); e = src - src[0] - n * TP; e -= e.mean()
         print(f"single edges, {name}: {len(e)} edges, jitter {e.std()*1e9:.1f} ns rms, worst {np.abs(e).max()*1e9:.1f} ns")
 
-    files = sorted(glob.glob(reop + '-*.s32')); Ts, Es = [], []
+    files = sorted(glob.glob(reop + '-*.s32')); Ts, Es = [], []; ph = []
     for f in files:
         x2, s, a2, b2 = load(f[:-4]); frac = (s - ref) % 1.0
         t, e = tone(x2, frac + a2, b2)                # whole seconds removed keeps the 1 kHz phase
         Ts.append(t + (s - ref) - frac); Es.append(e)
+        c = edges(x2, frac + a2, b2)[1] + (s - ref) - frac
+        ph.append(np.median((c * (1 - slope) + TP / 2) % TP))
     # take out the average player frequency before comparing opens
     for i in range(len(Ts)): Es[i] = Es[i] - slope * Ts[i]
+    ph = (np.array(ph) - ph[0] + TP / 2) % TP - TP / 2
+    print(f"reopen test, {len(files)} opens: pulse phase agrees within {np.abs(ph).max()*1e6:.1f} us (rules out whole tone cycles)")
+    g = np.mean([Ts[i+1][0] - Ts[i][-1] for i in range(len(Ts) - 1)])
+    q = jumps(Ts, Es)
+    print("  delay step at each reopen: " + " ".join(f"{v:+.0f}" for v in q) + " ns")
+    print(f"  steps {q.std():.1f} ns sd, mean {q.mean():+.1f}, largest {np.abs(q).max():.1f} ns   (one sample = 5208 ns)")
+    L = len(Ts[0]); G = max(int(round(g / 0.1)), 1); cut = range(0, len(T) - L + 1, L + G - 1)
+    qc = jumps([T[i:i+L] for i in cut], [(E - slope*T)[i:i+L] for i in cut])
+    print(f"  control, same {g:.1f} s gaps cut from the unbroken recording: " + " ".join(f"{v:+.0f}" for v in qc)
+          + f" ns, sd {qc.std():.1f}, largest {np.abs(qc).max():.1f}")
     r = opens_scatter(Ts, Es)
-    print(f"reopen test, {len(files)} opens: offsets " + " ".join(f"{v:+.0f}" for v in r) + " ns")
-    print(f"  scatter {r.std():.1f} ns rms, largest {np.abs(r).max():.1f} ns   (one sample = 5208 ns)")
-    L = len(Ts[0]); k = len(T) // L
-    if k >= 5:
-        rc = opens_scatter([T[i*L:(i+1)*L] for i in range(k)], [(E - slope*T)[i*L:(i+1)*L] for i in range(k)])
-        print(f"  control, same cuts without reopening: scatter {rc.std():.1f} ns rms, largest {np.abs(rc).max():.1f} ns")
+    print(f"  slow wander over the whole test (both clocks): {r.std():.0f} ns rms, largest {np.abs(r).max():.0f} ns")
 
 if __name__ == '__main__':
     main(sys.argv[1], sys.argv[2])

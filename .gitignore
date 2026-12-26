@@ -5,3 +5,4 @@ verification/results/
 verification/tools/hda_xtstamp
 verification/tools/cir_probe
 verification/tools/jack_rec
+jack-ppsd/jack-ppsd
