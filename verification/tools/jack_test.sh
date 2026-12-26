@@ -5,8 +5,10 @@
 # right after the headset setting was applied (muted, 0, lid mics). Run with sudo.
 #   jack_test.sh            taps on each input
 #   jack_test.sh contacts   voice test: which plug contacts feed "Headphone Mic"?
+#   jack_test.sh timing     edge timing, using nuc-timing-test.wav from another computer
 set -u
 OUT=$(cd "$(dirname "$0")/.." && pwd)/results
+HERE=$(cd "$(dirname "$0")" && pwd)
 SECS=6
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo"; exit 1; }
 grep -qx dell-headset-multi /sys/class/sound/hwC0D0/modelname || {
@@ -24,7 +26,7 @@ restore() {
 	trap '' INT TERM HUP PIPE	# a second Ctrl-C must not stop the clean-up
 	for c in "${CTLS[@]}"; do put "$c" "${OLD[$c]}"; done
 	for c in "${CTLS[@]}"; do echo "after: $c = $(get "$c")"; done
-	[ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER" "$OUT"/03-rec-*.wav 2>/dev/null
+	[ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER" "$OUT"/03-rec-*.wav "$OUT"/03-timing-* 2>/dev/null
 }
 trap restore EXIT
 trap 'exit 130' INT TERM HUP
@@ -91,7 +93,36 @@ rec() {	# name, source, instruction
 	then echo "    saved 03-rec-$1.wav, level $(level "$OUT/03-rec-$1.wav") dBFS"; else echo "    RECORDING FAILED; stopping"; exit 1; fi
 }
 
-if [ "${1:-taps}" = contacts ]; then
+if [ "${1:-taps}" = timing ]; then
+[ -x "$HERE/jack_rec" ] || { echo "build first: gcc -O2 -Wall -o jack_rec jack_rec.c -lasound"; exit 1; }
+echo; echo ">>> Plug the stereo cable into the NUC ONLY. Leave its other end free."
+read -rp "    Wait 3 s, then press Enter: " _
+engage || { echo "the input never connected; stopping"; exit 1; }
+echo "    the input is live"
+echo; echo ">>> Bias check on the free plug, DC volts: tip to sleeve, then ring to sleeve."
+read -rp "    Type both readings, or just press Enter if you have no meter: " v
+echo "    bias readings: ${v:-not measured}"
+put "Headset Mic Boost Volume" 0; put "Headphone Mic Boost Volume" 0
+echo; echo ">>> Other computer: volume about 20%, playback PAUSED. Connect the cable, then play the file."
+t=$(mktemp --suffix=.wav); ok=
+for n in 1 2 3 4 5 6 7 8 9 10; do
+	read -rp "    Press Enter to check the level: " _
+	arecord -q -D hw:0,0 -f S32_LE -r 48000 -c 2 -d 1 "$t" || break
+	l=$(level "$t"); echo "    left/right level: $l dBFS (left should be -20 to -8, right about 10 lower)"
+	if [ "${l%% *}" -gt -8 ]; then echo "    too loud: turn the other computer down"
+	elif [ "${l%% *}" -lt -20 ]; then echo "    too quiet: turn the other computer up"
+	else ok=1; break; fi
+done
+rm -f "$t"; [ -n "$ok" ] || { echo "level never came into range; stopping"; exit 1; }
+rm -f "$OUT"/03-timing-long-* "$OUT"/03-timing-reopen-*
+echo; echo ">>> Level is good. Recording for about 2.5 minutes. Do not touch the cable or volume."
+"$HERE/jack_rec" "$OUT/03-timing-long" 60 1 && echo "    long recording saved" &&
+"$HERE/jack_rec" "$OUT/03-timing-reopen" 6 12 && echo "    12 reopen recordings saved" ||
+	echo "    RECORDING FAILED"
+echo; echo ">>> STOP playback and unplug the cable from the NUC."
+read -rp "    Then press Enter: " _
+exit 0
+elif [ "${1:-taps}" = contacts ]; then
 echo; echo ">>> PLUG IN the headset fully."
 read -rp "    Wait 3 s, then press Enter: " _
 engage || { echo "the input never connected; stopping"; exit 1; }
