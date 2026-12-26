@@ -13,10 +13,10 @@ Hardware inventory verified from sysfs, `lspci`, `lsusb`, `boltctl`, `lsblk`, an
 | Board version | J31145-310 |
 | BIOS | BNKBL357.86A.0062.2018.0222.1644, dated 2018-02-22 |
 | Family | Intel NUC |
-| CPU | Intel Core i7-7567U (Kaby Lake-U), 2 cores / 4 threads, 0.4–4.0 GHz |
+| CPU | Intel Core i7-7567U (Kaby Lake-U), 2 cores / 4 threads (CPU 0+2 and 1+3 share cores), 0.4–4.0 GHz |
 | Memory | 32 GiB DDR4 (2/2 SO-DIMM slots populated per DMI; slot at SMBus `0x50` decodes as 16 GiB `CT16G4SFD824A.M16FE`) |
 | Clocksource | `tsc` (available: `tsc`, `acpi_pm`) |
-| Kernel | Linux 6.8.0-151-generic, x86_64, Ubuntu |
+| Kernel | Linux 6.8.0-151-generic, x86_64, Ubuntu (6.8.0-163-generic on 2026-12-26) |
 
 The CPU is soldered and exposes no pin header. `lscpu` reports `constant_tsc`, `nonstop_tsc`, and `art`, so the Always Running Timer and invariant TSC are present as internal time bases. They are not external pulse inputs.
 

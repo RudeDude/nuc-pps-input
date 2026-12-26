@@ -1,5 +1,16 @@
 # Time sources on this machine
 
+## Changes since the 2026-12-03 reading
+
+As of 2026-12-26, with kernel 6.8.0-163-generic:
+
+- **A PPS source exists.** The NEO-M9N's pulse enters through the front headset jack. [jack-ppsd](../jack-ppsd/README.md) feeds it to chrony as refclock `JACK`, set to `noselect`: measured, not followed. It has no `/dev/pps*` device, because it uses chrony's SOCK interface.
+- **No GNSS receiver is attached over USB.** The NEO-M9N is on the Raspberry Pi. `gpsd` has no devices, and the `GPS0` refclock is no longer in `chrony.conf`.
+- **The LAN server is polled faster** (`minpoll 0 maxpoll 2`, every 4 s). The standard deviation chrony reported fell from a median of 14.7 to 10.6 µs, and its 95th percentile from 59.5 to 12.7 µs.
+- **The LAN path has limits.** The round trip is about 430 µs, so a constant error up to about 215 µs would not show. On 2026-12-26 at 14:29 it rose to about 540 µs, and the NUC's clock moved by about 50 µs against the pulses. See finding 7 of the [report](../verification/REPORT.md).
+
+The rest of this page is the 2026-12-03 reading.
+
 Verified on 2026-12-03. Package versions: `chrony` `4.5-1ubuntu4.2`, `gpsd` `3.25-3ubuntu3.2`, `linuxptp` `4.0-1ubuntu1.1`, `bolt` `0.9.7-1`. Both `chrony` and `gpsd` services are active; `tsc` is the active kernel clocksource (`constant_tsc`, `nonstop_tsc`, `art`).
 
 ## GPS receivers and `gpsd`

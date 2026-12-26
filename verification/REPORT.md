@@ -1,6 +1,6 @@
 # Verification report, 2026-12-26
 
-**Recommendation: build the PPS input on the front headset jack.** It needs no custom kernel module, no soldering inside the case and no opened case. A test edge played by another computer was timed to 5 ns RMS, and reopening the audio device did not change the delay by a measurable amount. Real GNSS pulses were then timed to about 20 ns RMS, including the receiver's own jitter. The fixed delay is still unknown.
+**The front headset jack works as a PPS input, and it is the recommended route.** It needs no custom kernel module, no soldering inside the case and no opened case. A test edge played by another computer was timed to 5 ns RMS, and reopening the audio device did not change the delay by a measurable amount. Real GNSS pulses were then timed to about 20 ns RMS, including the receiver's own jitter. The fixed delay is still unknown.
 
 Host: Intel NUC7i7BNH, Realtek ALC283 (subsystem `8086:2068`), Ubuntu 6.8.0-163-generic, chrony 4.5. The plan is in [PLAN.md](PLAN.md) and the claims under test are in [REVIEW.md](REVIEW.md). Raw outputs stay in `verification/results/`, which git ignores.
 
@@ -108,7 +108,7 @@ A TV remote repeats its code every 45.1 ms, and each repeat restarts the receive
 
 - A free-running 8.68 µs sampler alone would give 2.4 µs, so sampling could account for most of it. Whether sampling locks to the edge is still unknown.
 - The chip's byte clock wanders by 6 to 8 µs within one burst. Averaging over a burst therefore made the result worse (8.0 µs), and lateness figures below about 10 µs are not reliable.
-- The estimates in `hardware/cir-pps.md` (5-15 µs wired, 15-40 µs optical) are too low with normal sleep states and too high with sleep limited.
+- The original estimates in `hardware/cir-pps.md` (5-15 µs wired, 15-40 µs optical) were too low with normal sleep states and, through the IR window, too high with sleep limited.
 - The jack is still several hundred times steadier, and its hardware timestamps do not depend on CPU sleep.
 
 The fixed delay through the IR receiver is unknown. Reproduce with `cir_jitter.sh` and `cir_jitter.py`.
@@ -130,6 +130,22 @@ The jitter includes the GNSS receiver's own. The jack alone gave 3 to 5 ns on th
 
 **The 156 µs is not the jack's delay.** It is that delay plus the system clock's own error from the LAN, and the two cannot be separated with this setup.
 
+## Finding 7: the jack is steadier than the LAN time source
+
+A trial started on 2026-12-26 at 13:58, with chrony logging the pulse as `noselect`. In the first 38 minutes it logged 2,291 of 2,291 pulses. At 14:29 the network's round trip to the Pi grew, and it had not recovered when this was written.
+
+| | 14:05 to 14:29 | 14:29 to 14:33 | 14:33 to 14:37 |
+|---|---|---|---|
+| LAN round trip, median | about 430 µs | 487 µs | 536 µs |
+| Pulse against the system clock, average | 153 to 158 µs late | 128 µs late | 105 µs late |
+| Same, scatter over 4 minutes | 1.2 to 5.0 µs | 31 µs, over a range of 120 µs | 13 µs |
+
+**The clock moved, not the jack.** Between chrony's updates, the clock's rate against the pulses followed the frequency chrony had set (113 intervals, correlation 0.99). Pulse to pulse, with clock corrections removed, the scatter was 24 ns RMS before 14:29 (68 samples) and 32 ns after (9 samples).
+
+The average shifted by about 51 µs, close to half of the extra 107 µs of round trip. That is what an extra delay in one direction would cause, though it has not been confirmed. NTP cannot see such an error, but a local pulse can. The cause of the slowdown is not known.
+
+To repeat this, use the "Cooked offset" column of `refclocks.log` and skip pulses next to a clock update. The raw column includes chrony's own corrections.
+
 ## Build plan
 
 **1. Input circuit.** Do not connect the PPS pin directly. The version without a capacitor, below, is built and works. This one is calculated only:
@@ -148,11 +164,9 @@ The step would be about 0.49 V, or 31% of full scale, for the input resistance o
 
 The receiver already corrects for its antenna cable: `CFG-TP-ANT_CABLEDELAY` is 40 ns. The pulse reaching the jack and the Pi includes that correction, so do not add it again in chrony or the daemon. Change it if the antenna cable changes. Do not put the jack's delay in the receiver's user delay setting, because that would also shift the Pi's pulse.
 
-**3. Daemon.** Built, see finding 4. Still to do: a systemd service, and making the codec model setting survive a reboot. Leave out chrony's `lock` option; the NTP sources number the seconds.
+**3. Daemon.** Built and running as a service, see `jack-ppsd/`. Starting after a reboot is not tested yet.
 
-**4. Trial.** Run it as `noselect` for at least a day and judge jitter from `refclocks.log`.
-
-Started 2026-12-26 at 13:58. In the first 275 s no pulse was missed. Pulse to pulse, the raw offset scattered by several hundred ns, because chrony was correcting the system clock. With its pending corrections removed, and away from its updates, the scatter was 28 ns RMS. Use that column of `refclocks.log` ("Cooked offset") to judge jitter. The LAN-steered system clock wandered by 7 to 13 µs RMS against the pulses, just after a chrony restart.
+**4. Trial.** In progress, see finding 7. Let it run for at least a day, then check for missed pulses, slow drift and the effect of temperature.
 
 **5. Fixed delay.** This decides real accuracy. The Pi over the LAN cannot provide it: the round trip is 430 µs, so a constant error could reach about 215 µs. Use a second input fed from the same receiver, such as a borrowed I210, or an oscilloscope method.
 
@@ -167,20 +181,14 @@ Started 2026-12-26 at 13:58. In the first 275 s no pulse was missed. Pulse to pu
 - **One machine only.** Repeat on another NUC, and on another codec if possible.
 - **Tools:** `hda_xtstamp.c`, `jack_test.sh`, `jack_rec.c`, `jack_timing.py` and `make_timing_wav.py` in `verification/tools/`, and the daemon in `jack-ppsd/`.
 
-## Repository corrections still to make
+## Repository corrections
 
-- `hardware/dmic-pps.md`: chrony offset sign (review item 1), the time mapping (item 2), the scaling fix (finding 1), and whole-edge matching.
-- `README.md` and `hardware/interfaces.md`: the headset jack can be an input.
-- `hardware/cir-pps.md`: replace the jitter estimates with finding 5, and make limiting CPU sleep a requirement, not an option.
-- Remaining items in REVIEW.md. The IRQ pinning advice in `hardware/cir-pps.md` is already corrected.
+The errors listed in [REVIEW.md](REVIEW.md) and the findings above were applied to the README and `hardware/` on 2026-12-26. Items 3, 8, 9 and 10 were corrected from the sources, not from tests on this host. REVIEW.md and PLAN.md are kept as written.
 
-## Temporary changes still active on the NUC
+## Changes made to the NUC
 
 | Change | How to undo |
 |---|---|
-| Codec model `dell-headset-multi` | Reboot |
-| Mixer levels | After the reboot: `sudo alsactl -f verification/results/03-mixer-before.state restore 0` |
-
-Fast polling of the LAN server (`minpoll 0 maxpoll 2`) is now permanent in `chrony.conf`. Before, the server was listed twice, once with `minpoll 5` and once with the defaults. To undo it, remove those two options and restart chrony.
-
-The login screen's `wireplumber` is running again. The daemon worked with it running. It only has to be stopped while the codec model is being changed.
+| `jack-ppsd` service, chrony refclock and codec model setting | See `jack-ppsd/README.md` |
+| Mixer levels | After undoing the above: `sudo alsactl -f verification/results/03-mixer-before.state restore 0` |
+| Fast polling of the LAN server (`minpoll 0 maxpoll 2` in `chrony.conf`) | Remove those two options and restart chrony. Before, the server was listed twice, once with `minpoll 5` and once with the defaults |

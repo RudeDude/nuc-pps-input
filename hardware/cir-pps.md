@@ -4,14 +4,23 @@ Full plan for feeding a GNSS 1PPS signal—specifically targeting the **SparkFun
 
 Two physical coupling options are covered—both work with the exact same `pps-ite-cir` kernel module:
 
-- **Option A — Direct baseband rework (Recommended for lowest jitter, ~5–15 µs, $1–$2):** Disconnect the front-panel 3-pin optical IR receiver's output leg and wire a conditioned baseband 1PPS pulse directly into the `ITE8708` CIR trace. Eliminates optical demodulator latency/jitter and ambient stray IR triggers.
-- **Option B — Non-invasive 38 kHz shrouded optical emitter (Zero NUC mods, ~$2–$5):** Place a 1PPS-gated 38 kHz IR LED shrouded in black tape directly over the front-panel IR window. Higher jitter (~15–40 µs + ~200 µs fixed demodulator delay), but requires no soldering on the NUC and lets you bring up and validate `pps-ite-cir` end-to-end before touching the motherboard.
+- **Option A — Direct baseband rework (jitter not measured, $1–$2):** Disconnect the front-panel 3-pin optical IR receiver's output leg and wire a conditioned baseband 1PPS pulse directly into the `ITE8708` CIR trace. Eliminates optical demodulator latency/jitter and ambient stray IR triggers.
+- **Option B — Non-invasive 38 kHz shrouded optical emitter (Zero NUC mods, ~$2–$5):** Place a 1PPS-gated 38 kHz IR LED shrouded in black tape directly over the front-panel IR window. Measured jitter through the IR window is 3.3 µs with deep CPU sleep held off. The receiver's fixed delay is unknown; similar parts allow 184–395 µs. It requires no soldering on the NUC and lets you bring up and validate `pps-ite-cir` end-to-end before touching the motherboard.
 
 Statements follow the repository's provenance convention:
 
 - **Measured here.** Verified on this NUC7i7BNH (`Linux 6.8.0-151-generic`) from PNP sysfs, `/proc/interrupts`, `/sys/module/ite_cir`, and DKMS/Secure Boot status.
 - **Published.** Intel TPS J59951-008 (section 2.2.4.8, Figure 9 item E, Figure 15, Table 3 item J), standard 3-pin demodulating IR receiver behavior (Vishay TSOP38xxx class), and Linux 6.8 `drivers/media/rc/ite-cir.c` / `ite-cir.h`.
-- **Not tried here.** Neither circuit nor `pps-ite-cir` has been built or measured on this host yet.
+- **Not tried here.** Neither circuit nor `pps-ite-cir` has been built.
+
+**Status, 2026-12-26: fallback only.** The [headset jack](../jack-ppsd/README.md) is several hundred times steadier and needs no kernel module. The receiver was measured with a TV remote and the stock driver (finding 5 of the [report](../verification/REPORT.md)):
+
+| CPU sleep states | Jitter per pulse, whole chain | Worst interrupt delay |
+|---|---|---|
+| Normal | 83 µs RMS | 296 µs |
+| Limited to C1 | 3.3 µs RMS | 36 µs |
+
+The chip samples every 8.68 µs, which alone could account for 2.4 µs. Averaging over a burst made it worse, because the chip's byte clock wanders by several µs.
 
 ---
 
@@ -20,13 +29,14 @@ Statements follow the repository's provenance convention:
 **Measured (2026-12-03).**
 - **ACPI / PNP device:** `ITE8708` at `\_SB_.PCI0.LPCB.CIR_` (`_STA = 15`), PNP `00:01`, I/O `0x3e0–0x3e7` (8 bytes), IO-APIC edge **IRQ 11**, DMA disabled.
 - **Stock driver:** `ite_cir` (`/dev/lirc0`, `sample_period = 8680` ns = 115.2 kHz = 8.680 µs/bit, `[rc-6]` and `[lirc]` protocols enabled).
-- **Ambient noise:** IRQ 11 fired 513 times over 8.74 days with `/dev/lirc0` closed, confirming the exposed front-panel optical sensor receives stray ambient triggers.
+- **Ambient noise:** IRQ 11 fired 513 times over 8.74 days with `/dev/lirc0` closed, cause unknown. One remote button press raises 115 interrupts, and there were none in 45 hours before testing on 2026-12-26.
 - **Host build readiness:** `CONFIG_PPS=y` is built in, `gcc`/`make`/`linux-headers-6.8.0-151-generic` and `dkms` are installed, and Secure Boot is disabled (`CONFIG_MODULE_SIG_FORCE` unset).
 
 **Published (`ITE8708` CIR hardware behavior).**
-- The CIR block sits inside the LPC-attached embedded controller (`IT8987E-VG`). IRQ 11 reaches the PCH I/O APIC over the 33 MHz LPC serialized IRQ (`SERIRQ`) frame (~1–3 µs hop).
-- Unlike a GPIO or UART DCD pin, `ITE8708` does **not** raise IRQ 11 immediately on a pin edge. It samples the demodulated digital input every `sample_period` (8.680 µs default), packs **8 samples per byte** (69.44 µs/byte) into a 32-byte RX FIFO, and raises IRQ 11 when the FIFO reaches its trigger threshold (`RXFTL`).
-- Stock `ite-cir` sets `RXFTL = 17` bytes (~1.18 ms buffering). Setting `RXFTL = 1` byte in `pps-ite-cir` and subtracting the exact bit-position offset inside the first FIFO byte removes the fixed FIFO fill lag, leaving only LPC `SERIRQ` + x86 IRQ latency + ±`sample_period/2` quantization.
+- The CIR block sits inside the LPC-attached embedded controller (`IT8987E-VG`). IRQ 11 reaches the PCH I/O APIC over the 24 MHz LPC serialized IRQ (`SERIRQ`) frame (~1–3 µs hop).
+- Unlike a GPIO or UART DCD pin, `ITE8708` does **not** raise IRQ 11 immediately on a pin edge. It samples the demodulated digital input every `sample_period` (8.680 µs default), packs **8 samples per byte** (69.44 µs/byte) into a 32-byte RX FIFO, and raises IRQ 11 when the FIFO reaches its trigger threshold (called `RXFTL` here and `FIFOTL` in the driver).
+- Sampling starts when a mark arrives: in 10 of 10 tests the first sample was already a mark. The chip then streams bytes, including silence, until the driver idles it.
+- Stock `ite-cir` sets `RXFTL = 17` bytes (~1.18 ms buffering). Setting `RXFTL = 1` byte in `pps-ite-cir` and subtracting 8 samples removes the FIFO lag. The hardware accepted the 1-byte threshold on 2026-12-26. What remains is interrupt latency, which CPU sleep dominates, and sampling error.
 
 ---
 
@@ -174,70 +184,48 @@ Rather than guessing `ITE8708` I/O register offsets from scratch, copy `drivers/
 3. **Hardware configuration (`ITE8708` registers):**
    - Run the existing `ite-cir.c` `"ITE8708"` hardware init and demodulated/baseband RX enable path.
    - Override the **RX FIFO trigger level (`RXFTL`) to 1 byte** (minimum hardware trigger, instead of stock 17 bytes) so IRQ 11 asserts as soon as the first 8-sample byte completes (~69.44 µs at default `sample_period = 8680` ns).
-   - Expose two module parameters:
-     - `sample_period` (default `8680` ns = 115.2 kHz; optionally test smaller baud divisors such as `4340` ns or `2170` ns once basic capture works to cut quantization noise in half/quarter).
-     - `blank_ms` (default `700` ms): post-assert holdoff window so a 1–100 ms PPS pulse produces exactly **one** `PPS_CAPTUREASSERT` event per second while continuing to drain the FIFO cleanly.
-4. **Top-half ISR with bit-position offset subtraction:**
+   - Treat the 8.680 µs sample period as fixed. The driver's `sample_period` parameter only scales reported durations, and the baud divisor is already at its minimum of 1.
+   - Expose one module parameter, `blank_ms` (default `700`), so one pulse gives one event.
+   - Use a 1 ms pulse. The chip raises 14,400 interrupts per second for as long as it streams.
+4. **Top-half ISR.** This sketch compiles against 6.8.0-163 headers but has not been run. It replaces an earlier one that did not compile, looked for the wrong bit value and never idled the receiver.
    ```c
    static irqreturn_t pps_ite_isr(int irq, void *data)
    {
        struct pps_ite_dev *dev = data;
        struct pps_event_time ts;
        u8 buf[32];
-       int iflags, n, i, bit, first_bit = -1;
-       u64 now_ns;
+       u64 now;
+       int n;
 
-       /* 1. Capture kernel timestamp immediately on IRQ entry */
-       pps_get_ts(&ts);
-
-       iflags = dev->get_irq_causes(dev);
-       if (!(iflags & (ITE_IRQ_RX_FIFO | ITE_IRQ_RX_FIFO_OVERRUN)))
+       pps_get_ts(&ts);    /* first, before any port I/O */
+       if (!(dev->get_irq_causes(dev) & (ITE_IRQ_RX_FIFO | ITE_IRQ_RX_FIFO_OVERRUN)))
            return IRQ_NONE;
-
-       /* 2. Always drain FIFO so hardware never stalls in overrun */
        n = dev->get_rx_bytes(dev, buf, sizeof(buf));
        if (n <= 0)
            return IRQ_HANDLED;
 
-       /* 3. Blanking window: ignore remainder of current pulse */
-       now_ns = ktime_get_ns();
-       if (now_ns - dev->last_assert_ns < (u64)blank_ms * NSEC_PER_MSEC)
-           return IRQ_HANDLED;
-
-       /* 4. Locate first active sample bit in chronological order
-        *    (match the exact bit-order convention in ite_decode_bytes()
-        *    from drivers/media/rc/ite-cir.c: LSB-first vs MSB-first!) */
-       for (i = 0; i < n && first_bit < 0; i++) {
-           if (buf[i] == 0)
-               continue;
-           for (bit = 0; bit < 8; bit++) {
-               /* Example for LSB-first sampling; verify against ite_decode_bytes() */
-               if (buf[i] & (1U << bit)) {
-                   first_bit = i * 8 + bit;
-                   break;
-               }
+       /* Samples are LSB first and a mark is a 0 bit. Sampling starts on the edge,
+        * so the first byte is complete 8 samples after it. More than one byte
+        * means the interrupt was at least 69 us late: drop that pulse. */
+       now = ktime_get_ns();
+       if (dev->armed && now - dev->last_ns > (u64)blank_ms * NSEC_PER_MSEC) {
+           if (n == 1 && !(buf[0] & 1)) {
+               pps_sub_ts(&ts, ns_to_timespec64(8 * 8680));
+               pps_event(dev->pps, &ts, PPS_CAPTUREASSERT, NULL);
            }
+           dev->last_ns = now;
        }
-       if (first_bit < 0)
-           return IRQ_HANDLED;
+       dev->armed = false;
 
-       /* 5. Subtract FIFO fill time from first active bit to end of last byte */
-       {
-           s64 fill_ns = (s64)((n * 8) - first_bit) * (s64)dev->sample_period;
-           struct pps_ktime sub = {
-               .sec  = fill_ns / NSEC_PER_SEC,
-               .nsec = fill_ns % NSEC_PER_SEC,
-           };
-           pps_sub_ts(&ts, sub);
+       /* A byte of silence ends the pulse. Without this the chip streams
+        * 14,400 bytes, and interrupts, per second. */
+       if (buf[n - 1] == 0xff) {
+           dev->idle_rx(dev);
+           dev->armed = true;
        }
-
-       /* 6. Record holdoff and emit PPS assert event */
-       dev->last_assert_ns = now_ns;
-       pps_event(dev->pps, &ts, PPS_CAPTUREASSERT, NULL);
        return IRQ_HANDLED;
    }
    ```
-   **Critical verification check:** Confirm in `ite_decode_bytes()` (`drivers/media/rc/ite-cir.c`) whether `ITE8708` shifts incoming samples into each byte **LSB-first or MSB-first** and whether active-low marks appear as `1` bits or `0` bits in `buf[]`. Getting bit order backwards adds up to 69 µs of sawtooth jitter instead of canceling it—immediately visible in `chrony` `refclocks.log` as a 69.4 µs sawtooth!
 
 ### DKMS packaging
 
@@ -268,7 +256,7 @@ sudo dkms install -m pps-ite-cir -v 0.1
    echo 3 | sudo tee /proc/irq/11/smp_affinity_list
    ```
    These settings are lost at reboot, and IRQ numbers other than 11 can change.
-2. **Optional C-state cap** (add `intel_idle.max_cstate=1` to `GRUB_CMDLINE_LINUX_DEFAULT` if deep sleep wakeups add >10 µs tail jitter).
+2. **Hold off deep CPU sleep. This is required, not optional.** Without it, jitter was 83 µs. Either add `intel_idle.max_cstate=1` to `GRUB_CMDLINE_LINUX_DEFAULT`, or hold `/dev/cpu_dma_latency` open with a low value, as `verification/tools/cir_jitter.sh` does. Both cost power.
 3. **Verify raw PPS events:**
    ```bash
    sudo ppstest /dev/pps0
@@ -276,11 +264,11 @@ sudo dkms install -m pps-ite-cir -v 0.1
    Confirm exactly 1 assert per second with stable fractional seconds.
 4. **Calibrate and enable in `/etc/chrony/chrony.conf`:**
    ```text
-   # Step 1: Calibration & jitter measurement against local Stratum 1 LAN server
+   # Step 1: measure jitter. The LAN server cannot calibrate the fixed delay.
    refclock PPS /dev/pps0 refid CIR poll 4 filter 4 offset 0.0 precision 1e-5 noselect
 
    # Step 2: Production (after entering measured fixed LPC/optical offset)
-   # refclock PPS /dev/pps0 refid CIR poll 4 filter 4 offset <calibrated_sec> precision 1e-5 lock GPS0
+   # refclock PPS /dev/pps0 refid CIR poll 4 filter 4 offset <calibrated_sec> precision 1e-5
    ```
 
 ---
@@ -288,13 +276,13 @@ sudo dkms install -m pps-ite-cir -v 0.1
 ## Phased bring-up plan (lowest risk first)
 
 1. **Phase 1 — Optical smoke test with stock `ite-cir`:** Build Option B (38 kHz LED shrouded over the front IR window) and run `mode2 -d /dev/lirc0` to confirm 1 Hz pulses arrive cleanly with zero stray ambient triggers.
-2. **Phase 2 — Bring up `pps-ite-cir` DKMS module:** Blacklist `ite_cir`, load `pps-ite-cir`, confirm `/dev/pps0` with `ppstest`, verify bit-order subtraction (no 69 µs sawtooth), and log jitter in `chrony` (`noselect`) against `ntp.donrude.com`.
-3. **Phase 3 — Optional Option A baseband rework:** If optical demodulator jitter (~15–40 µs) is larger than desired, lift the IR receiver's `OUT` leg and connect Option A's open-drain MOSFET circuit to drop to ~5–15 µs jitter.
+2. **Phase 2 — Bring up `pps-ite-cir` DKMS module:** Blacklist `ite_cir`, load `pps-ite-cir`, confirm `/dev/pps0` with `ppstest`, and log jitter in `chrony` (`noselect`) against `ntp.donrude.com`.
+3. **Phase 3 — Optional Option A baseband rework:** Lift the IR receiver's `OUT` leg and connect Option A's MOSFET circuit. This removes the receiver's jitter and unknown delay. Sampling and interrupt latency remain.
 
 ---
 
 ## Risks and limitations
 
 - **Undocumented board layout (Option A):** No J31145-310 schematic exists; SMD rework on the front-bottom IR sensor carries physical risk to the PCB pads if not carefully strain-relieved.
-- **LPC `SERIRQ` + CPU IRQ jitter floor:** Unlike a hardware register latch (I210-T1 SDP or I219-V `ptp0`), IRQ 11 traverses the LPC bus and relies on CPU interrupt entry latency (~5–15 µs typical; tightenable with IRQ pinning and C-state caps).
+- **LPC `SERIRQ` + CPU IRQ jitter floor:** Unlike a hardware register latch (I210-T1 SDP or I219-V `ptp0`), IRQ 11 traverses the LPC bus and relies on CPU interrupt entry latency (83 µs RMS here with normal sleep states, 3.3 µs with deep sleep held off).
 - **Out-of-tree DKMS maintenance:** Minor kernel API changes across future Ubuntu HWE major kernel bumps (e.g., `struct pnp_driver` or `pps_event` signatures) may require occasional small updates to `pps-ite-cir`.

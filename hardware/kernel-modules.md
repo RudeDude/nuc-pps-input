@@ -15,9 +15,10 @@ Verified directly on this machine on 2026-12-03 (`Linux 6.8.0-151-generic`, Ubun
 
 | Pathway | Stock / Installed Drivers | Userspace Stack | Notes |
 |---|---|---|---|
-| **Thunderbolt 3 PCIe enclosure + Intel I210-T1 / I225-T1 / I226-T1 / E810** | `thunderbolt`, `igb`, `igc`, `ice` (all installed on disk) | `boltd`/`boltctl` (for `security: user`), `linuxptp` (`ts2phc`, `phc2sys`), `chrony` | Recommended zero-mod hardware PPS route; see [thunderbolt-ptp-pps.md](thunderbolt-ptp-pps.md). |
-| **LAN PTP or hardware-timestamped NTP over `eno1`** | `e1000e` (`CONFIG_E1000E_HWTS=y`, loaded) | `ptp4l`, `phc2sys`, `chrony` (`hwtimestamp *` already active) | Uses existing `ptp0` + ART cross-timestamping; no NUC hardware changes. |
-| **USB 2.0 High-Speed serial adapter with DCD (e.g., FT232H)** | `ftdi_sio` (or `cdc_acm`), `pps_ldisc` (loaded) | `ldattach PPS`, `gpsd`, `chrony` | Mainline drivers; limited to ~125 µs USB 2.0 High-Speed microframe jitter (not sub-10 µs). |
+| **Front headset jack (ALC283)** | `snd_hda_intel` with `model=dell-headset-multi` | [jack-ppsd](../jack-ppsd/README.md), `chrony` SOCK refclock | **Working since 2026-12-26.** |
+| **Thunderbolt 3 PCIe enclosure + Intel I210-T1 / I225-T1 / I226-T1 / E810** | `thunderbolt`, `igb`, `igc`, `ice` (all installed on disk) | `boltd`/`boltctl` (for `security: user`), `linuxptp` (`ts2phc`, `phc2sys`), `chrony` | Latches the pulse in hardware, not tried; see [thunderbolt-ptp-pps.md](thunderbolt-ptp-pps.md). |
+| **LAN PTP or hardware-timestamped NTP over `eno1`** | `e1000e` (`CONFIG_E1000E_HWTS=y`, loaded) | `ptp4l`, `phc2sys`, `chrony` (`hwtimestamp *` already active) | Uses existing `ptp0` + ART cross-timestamping; no NUC hardware changes. Do not let `phc2sys` and `chronyd` both steer the system clock: have chrony read `ptp0` with `refclock PHC`. |
+| **USB 2.0 High-Speed serial adapter with DCD (e.g., FT232H)** | `ftdi_sio` (or `cdc_acm`), `pps_ldisc` (loaded) | `ldattach PPS`, `gpsd`, `chrony` | Mainline drivers; use `/dev/pps0:clear`, because `DCD#` is active low. Limited to ~125 µs USB 2.0 High-Speed microframe jitter (not sub-10 µs). |
 | **DS3231 RTC over HDMI DDC (if LSPCON forwards `0x68`)** | `rtc-ds1307` (`CONFIG_RTC_DRV_DS1307=m`, installed) | Sysfs `new_device`, `hwclock` / `chrony` | Provides a ±2 ppm `/dev/rtcN`, not a PPS edge; LSPCON forwarding untested ([hdmi-dp-i2c.md](hdmi-dp-i2c.md)). |
 
 ---
@@ -26,7 +27,7 @@ Verified directly on this machine on 2026-12-03 (`Linux 6.8.0-151-generic`, Ubun
 
 ### 1. `pps-ite-cir` — Baseband PPS capture on `ITE8708` CIR (IRQ 11)
 
-**Viability:** Highest-value custom module ($1–$5 external hardware; expected ~5–15 µs jitter with direct baseband wiring or ~15–40 µs with a non-invasive shrouded 38 kHz optical emitter). Full wiring diagrams, parts lists, and phased bring-up plan are in [cir-pps.md](cir-pps.md).
+**Viability:** Fallback only, now that the headset jack works without a module. Measured jitter through the IR window is 3.3 µs with deep CPU sleep held off and 83 µs without ([report](../verification/REPORT.md), finding 5). Full wiring diagrams, parts lists, and phased bring-up plan are in [cir-pps.md](cir-pps.md).
 
 #### Intent
 Replace the stock `ite-cir` remote-control driver on PNP device `ITE8708` (`00:01`, I/O `0x3e0–0x3e7`, IRQ 11) with a dedicated Linux PPS client driver that exposes `/dev/ppsN` directly to `chrony` (`refclock PPS /dev/pps0`) without the stock driver's 17-byte (~1.18 ms) RX FIFO buffering or userspace `/dev/lirc0` scheduling delay.
@@ -43,13 +44,14 @@ Replace the stock `ite-cir` remote-control driver on PNP device `ITE8708` (`00:0
 2. **Hardware register setup (IT8512/IT8708 register map from mainline `drivers/media/rc/ite-cir.h`):**
    - Put the CIR receiver in baseband (demodulated input) mode matching the board's existing `ITE8708` configuration.
    - Set the **RX FIFO trigger level (`RXFTL`) to 1 byte** (instead of stock `ite-cir`'s 17 bytes) so IRQ 11 fires as soon as the first 8-sample byte completes.
-   - Configure the CIR baud-rate divisor (`sample_period`, module parameter defaulting to `8680` ns = 115.2 kHz, optionally tunable to a smaller divisor if the EC CIR clock supports faster sampling reliably).
+   - Leave the baud divisor at 1, already the minimum. The 8.68 µs sample period is fixed; the driver's `sample_period` parameter does not change the hardware.
    - Enable only the RX FIFO threshold (and overrun-clear) interrupt; disable TX and idle-timeout interrupts if unneeded.
 3. **Top-half ISR and bit-position timestamp compensation:**
    - Register a non-threaded hard-IRQ top-half handler (`IRQF_NO_THREAD` or fast top-half `irqreturn_t`).
    - First action in the ISR: capture monotonic/realtime kernel time with `pps_get_ts(&ts)`.
    - Read the first byte from the RX FIFO (and clear/drain any additional bytes to prevent FIFO overrun).
-   - Locate the first active bit `k` (0–7) where the pulse started inside that 8-bit sample byte, and subtract `(8 - k) * sample_period` nanoseconds from `ts` via `pps_sub_ts()` so the timestamp reflects the actual edge time rather than the end of the 8-sample byte.
+   - Subtract 8 samples (69.4 µs) with `pps_sub_ts()`. Sampling starts when the pulse arrives, so no bit search is needed. Samples are LSB first and a mark is a **0** bit.
+   - Idle the receiver after the pulse. Otherwise it streams 14,400 bytes per second.
    - Apply a holdoff/blanking window (e.g., ignore subsequent FIFO bytes for `pulse_width_ms`, typically 50–300 ms, using `ktime_get_ns()` or jiffies) so a 100 ms PPS pulse generates exactly **one** `PPS_CAPTUREASSERT` event per second while continuing to drain the FIFO cleanly.
    - Emit the event with `pps_event(pps_dev, &ts, PPS_CAPTUREASSERT, NULL)`.
 4. **Linux PPS registration:**
@@ -57,27 +59,19 @@ Replace the stock `ite-cir` remote-control driver on PNP device `ITE8708` (`00:0
    - Clean up IRQ, I/O region, and `pps_unregister_source()` on `remove()` / module unload.
 5. **Recommended host tuning (runtime, outside the module):**
    - Pin IRQ 11 affinity (`/proc/irq/11/smp_affinity_list`) to a single CPU core.
-   - Optionally cap deep C-states (`intel_idle.max_cstate=1`) to minimize x86 wake latency jitter.
+   - Hold off deep C-states (`intel_idle.max_cstate=1` or `/dev/cpu_dma_latency`). This is required: it cut jitter from 83 to 3.3 µs.
    - Packaging via DKMS (`/usr/src/pps-ite-cir-*/dkms.conf`).
 
 #### Alternative: Minimal patch to `ite-cir`
-Instead of a standalone driver, mainline `drivers/media/rc/ite-cir.c` can be forked/patched via DKMS to add a `pps_mode=1` module parameter that sets `RXFTL = 1` and invokes `pps_get_ts()` + bit-offset subtraction + `pps_event()` inside `ite_cir_isr()`. This reuses all existing `IT8708` register initialization tables in `ite-cir.c`/`ite-cir.h` and minimizes hardware bring-up risk.
+Instead of a standalone driver, mainline `drivers/media/rc/ite-cir.c` can be forked/patched via DKMS to add a `pps_mode=1` module parameter that sets `RXFTL = 1` and invokes `pps_get_ts()` + the 8-sample correction + `pps_event()` inside `ite_cir_isr()`. This reuses all existing `IT8708` register initialization tables in `ite-cir.c`/`ite-cir.h` and minimizes hardware bring-up risk.
 
 ---
 
-### 2. `snd-hda-alc283-pps` — Realtek ALC283 Audio Capture or Codec GPIO Hook (IRQ 141)
+### 2. ALC283 audio: no module needed
 
-**Viability:** Low / experimental. Only relevant if attempting to inject a PPS edge into the front 3.5 mm jack (if its mic sleeve is physically wired) or an internal ALC283 GPIO pad.
+An earlier version of this document proposed a custom audio module. The headset jack works without one, using the stock driver's `dell-headset-multi` setting and the userspace daemon [jack-ppsd](../jack-ppsd/README.md). Jitter is about 20 ns, far better than any interrupt-based route here.
 
-#### Intent
-Two distinct sub-options exist on `00:1f.3` (ALC283 `codec#0`, IRQ 141):
-1. **Codec GPIO unsolicited-event PPS (`IO[0..2]`):** Enable one of the ALC283's three disabled codec GPIOs (`IO[0]`–`IO[2]`) with unsolicited response enabled (`unsol=1`), intercept the HDA unsolicited event inside `snd_hda_codec_realtek`, and call `pps_event()`.
-2. **Analog capture PCM enablement (no full custom module strictly required):** Unmute and expose ALC283 input converters `0x08`/`0x09` and analog pin widgets (if the front 3.5 mm jack's microphone ring is physically routed to one of pins `0x18`–`0x1b`). That pin-retasking can normally be done with an `snd-hda-intel` early firmware `patch=` file (`hda-verb` / `hdajackretask`) rather than a custom kernel module, paired with a userspace ALSA capture daemon feeding `chrony`'s `SOCK` refclock. A custom kernel module is only needed if doing in-kernel DMA buffer edge scanning or HDA unsolicited-event PPS.
-
-#### Requirements and limitations
-- **HDA codec GPIO hook:** Requires patching/replacing `snd_hda_codec_realtek` (via DKMS) to enable `AC_VERB_SET_GPIO_MASK` / `AC_VERB_SET_GPIO_DIRECTION` / `AC_VERB_SET_GPIO_UNSOLICITED_RSP_MASK`, registering a `pps_device` via `pps_register_source()`, and calling `pps_get_ts()` + `pps_event()` from the HDA unsolicited-event handler (`snd_hda_jack_unsol_event` path).
-- **Hardware blockers:** None of `IO[0..2]` is routed to a documented header (no J31145-310 schematic), and the front 3.5 mm jack's physical wiring to analog input pins is unverified.
-- **Timing limitations:** Unsolicited HDA responses ride the HDA serial link on shared IRQ 141 with variable bus framing latency; audio capture PCMs run on the HDA codec clock (not ART) at max 192 kHz (5.208 µs/sample) and deliver interrupts once per DMA period.
+The ALC283 also has three GPIO pins (`IO[0]`-`IO[2]`) that could raise events through a patched driver. None is wired to a documented header, and the events would carry interrupt jitter, so this is not worth pursuing.
 
 ---
 
@@ -112,9 +106,9 @@ Documented here to rule them out explicitly:
 
 | Candidate Solution | Custom Kernel Module Needed? | Module / Scope | Key Prerequisites |
 |---|---|---|---|
+| **Front headset jack** (working) | **No** | Stock `snd_hda_intel` + `jack-ppsd` | Two resistors, a 3.5 mm plug, `model=dell-headset-multi` |
 | **Thunderbolt 3 + Intel I210-T1** | **No** | Uses stock `thunderbolt` + `igb` | TB3 PCIe enclosure, I210-T1, `boltctl` auth (`security: user`), 3.3 V GNSS PPS |
 | **LAN PTP over `eno1`** | **No** | Uses stock `e1000e` (`ptp0`) | PTP-capable grandmaster on LAN (e.g., Pi 5 / CM4 / PTP NIC) |
 | **USB 2.0 HS serial DCD** | **No** | Uses stock `ftdi_sio` + `pps_ldisc` | High-Speed (480 Mbps) USB-UART with DCD pin wired to GNSS PPS |
-| **Disconnected IR sensor → `ITE8708` CIR (IRQ 11)** | **Yes** | **`pps-ite-cir`** (standalone PNP PPS driver or patched `ite-cir` via DKMS, ~150–250 LOC) | SMD rework to disconnect IR module, verify 3.3 V polarity, `RXFTL = 1` + bit-position compensation |
-| **ALC283 codec GPIO / analog jack** | **Yes** (for GPIO unsol PPS) or **Firmware patch** (for ALSA PCM) | Patched `snd_hda_codec_realtek` (DKMS) or `snd-hda-intel` `patch=` | Undocumented board wiring; codec clock / HDA link jitter |
+| **Disconnected IR sensor → `ITE8708` CIR (IRQ 11)** | **Yes** | **`pps-ite-cir`** (standalone PNP PPS driver or patched `ite-cir` via DKMS, ~150–250 LOC) | SMD rework to disconnect IR module, verify 3.3 V polarity, `RXFTL = 1`, deep CPU sleep held off |
 | **PCH GPIO (`INT344B`)** | **ACPI override + stock `pps-gpio`** (or unsafe P2SB module) | Initramfs ACPI SSDT override | No documented GPIO header or pad map on J31145-310 |

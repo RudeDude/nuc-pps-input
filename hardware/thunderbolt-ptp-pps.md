@@ -95,6 +95,18 @@ An M.2 M-key NVMe socket carries PCIe lanes, so enclosure behavior depends entir
   3. No stocked M.2 Ethernet card brings an SDP/PPS pin out to a header (stock M.2 I225/I226 cards omit the header), and adapting an M.2 slot out to a full PCIe x1 I210-T1 requires an external riser outside the enclosure.
 - **Antmicro open board:** [antmicro/thunderbolt-pcie-adapter](https://github.com/antmicro/thunderbolt-pcie-adapter) (Apache-2.0) uses a JHL6340 to break out a PCIe x4 slot with an onboard 12 V boost converter; design files only, not a stocked retail chassis.
 
+## Telling chrony about the pulse
+
+**Published, not tried here.** The `igb` driver captures both edges on an I210, so give chrony the pulse width and it will ignore the trailing edge:
+
+```text
+refclock PHC /dev/ptp1:extpps:pin=0 width 0.1 poll 2
+```
+
+Check the `ptp` number once the card is installed. `ptp0` is the onboard `eno1`.
+
+A card like this would also measure the [headset jack](../jack-ppsd/README.md)'s unknown fixed delay, if both took the same pulse.
+
 ## Summary comparison
 
 | Enclosure | Slot / Link | Matching GNSS PPS card | Untested / Caveats on this NUC |

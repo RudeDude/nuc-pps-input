@@ -1,40 +1,90 @@
-# NUC7i7BNH hardware record
+# GNSS time input for an Intel NUC7i7BNH
 
-Hardware inventory and pulse-per-second (PPS) / PTP feasibility record for this Intel NUC7i7BNH (`NUC7i7BNB`, Core i7-7567U, Linux 6.8.0-151-generic). All local bus observations (PCI, Thunderbolt, I2C/SMBus, USB hubs, PTP, audio, CIR, RTC, interrupts, `gpsd`, and `chrony`) were re-verified directly against the running machine on 2026-12-03.
+Can a small PC with no serial port, GPIO header or timing input take a pulse-per-second (PPS) signal from a GNSS receiver? This repository records the hardware of one Intel NUC7i7BNH, the ways in, and the one that now works.
+
+## The front headset jack works as a PPS input
+
+It takes two resistors, a 3.5 mm plug and a small program, [jack-ppsd](jack-ppsd/README.md). The case stays closed, and no custom kernel module is needed.
+
+```text
+PPS 3.3 V ── 5.1 kΩ ──┬────── tip      ┐ front
+                      1 kΩ             │ headset
+GND ──────────────────┴────── sleeve   ┘ jack
+```
+
+The audio chip samples the pulse at 192 kHz. The audio controller latches its own clock and the CPU's clock together in hardware, so the time of each sample does not depend on software delays. Comparing the whole edge with an average pulse then finds the time to a small fraction of a sample.
+
+| Measured on 2026-12-26 | Result |
+|---|---|
+| Pulse-to-pulse jitter, real pulses from a u-blox NEO-M9N | **19.5 ns RMS**, including the receiver's own jitter |
+| The jack alone, with a test signal from another computer | 3 to 5 ns RMS |
+| Delay change when the audio device is reopened | too small to measure (under 15 ns) |
+| Pulses missed in the first 38 minutes under chrony | 0 of 2,291 |
+
+**Not proven yet**
+
+- **The fixed delay is unknown.** Pulses read about 156 µs late, but that includes the NUC clock's own error over the LAN. Until the delay is measured, this input is steady but not known to be accurate.
+- Stability over days, temperature, reboots and replugging. A one-day trial started on 2026-12-26, with chrony measuring the pulse but not following it.
+- Serving PTP from the NUC, which is the goal.
+- Any other machine or audio chip.
+
+The method, every measurement and the caveats are in the [verification report](verification/REPORT.md).
+
+## Other findings
+
+- **A Linux driver bug affects hardware audio timestamps above 48 kHz.** At 192 kHz it adds 4.2 µs RMS of error. The daemon corrects it, leaving 2 ns. [Details](verification/REPORT.md#finding-1-the-driver-mis-scales-hardware-audio-timestamps-above-48-khz).
+- **CPU sleep dominates interrupt timing.** Interrupts from the infrared receiver scattered by 83 µs with normal sleep states and 3.3 µs with deep sleep held off. Any interrupt-based PPS on this machine needs that. The jack does not.
+- **The LAN time source is good but not steady.** With fast polling, its standard deviation was about 11 µs. When the network's round trip grew by about 100 µs, the NUC's clock swung over a range of 120 µs and then sat about 50 µs away from where it had been. The pulses stayed steady and showed it.
+
+## Options compared
+
+"Measured" means on this NUC. Everything else is an estimate. Rows after the first two are not in order.
+
+| Approach | Jitter | Cost / effort | Status |
+|---|---|---|---|
+| **[Front headset jack](jack-ppsd/README.md)**<br>PPS through two resistors into the ALC283, timed by `jack-ppsd` | **~20 ns RMS, measured** (receiver included). Fixed delay unknown | Under $5. No case opening, no kernel module | **Working, on trial** |
+| **NTP from a LAN Stratum 1 server**, hardware timestamps on `eno1` | ~11 µs, measured on a quiet network. A constant error up to ~215 µs would not show | Free | **In use** |
+| **[Internal DMIC header](hardware/dmic-pps.md)**<br>Logic circuit injects a step on `DMIC_DAT` | Not measured. Its timestamps passed the same test as the jack's | $2-5. Case opened, no board soldering | Backup if the jack fails |
+| **[Thunderbolt 3 enclosure + Intel I210-T1](hardware/thunderbolt-ptp-pps.md)**<br>PPS latched in the card's own clock | Tens of ns at the card, ~1-5 µs to the system clock | $115-450. Stock drivers | Not tried. Could also measure the jack's fixed delay |
+| **[Infrared receiver](hardware/cir-pps.md)** (`ITE8708`, IRQ 11) | 3.3 µs through the IR window, measured with a TV remote and deep sleep held off. 83 µs otherwise | $1-5, plus a custom kernel module | Fallback only |
+| **LAN PTP grandmaster** (such as a Raspberry Pi 5) to `eno1` | ~0.2-2 µs | ~$140. Stock drivers | Not tried |
+| **Microcontroller Ethernet injector** to `eno1`<br>Sends a frame at a fixed delay after each PPS | ~0.2-2 µs | $25-35. Needs a switch, because `eno1` carries the LAN | Not tried |
+| **USB 2.0 High-Speed microcontroller** correlating PPS with USB frames | ~5-20 µs | ~$23, plus a small kernel module | Not tried |
+| **USB 2.0 High-Speed serial DCD** (such as FT232H) | ~125 µs | ~$15. Stock drivers. A rising pulse on `DCD#` arrives as a *clear* event, so use `/dev/pps0:clear` | Not tried. Worse than LAN NTP |
+
+*Ruled out:*
+
+- **MicroSD slot.** Card-detect is a switch in the socket, not a card contact, so a plug-in breakout cannot drive it. Linux also declares this reader as having no SDIO support.
+- **Rear HDMI 2.0.** It sits behind a MegaChips MCDP2800 converter, which filters hot-plug and carries I2C over DisplayPort AUX.
+- **Onboard PCH GPIO and legacy UARTs.** Disabled in ACPI or absent.
+- **Removing Wi-Fi to free a slot.** The Intel 8265 is soldered down.
+
+If the NUC takes time from a PTP grandmaster, do not let `phc2sys` and `chronyd` both steer the system clock. Let `ptp4l` steer `ptp0` and have chrony read it with `refclock PHC /dev/ptp0`.
+
+## Hardware facts that shaped this
+
+- **No onboard PPS, GPIO or UART pin.** The board specification lists none. ACPI disables the PCH GPIO, UART, I2C and SPI controllers, and the `/dev/ttyS*` nodes have no hardware behind them.
+- **`eno1` has a PTP clock but no timing input.** The I219-V timestamps packets in hardware, which chrony uses, but it has no external timestamp pin.
+- **Thunderbolt 3 (`00:1c.0`) is the viable hardware-PPS expansion path:** The Alpine Ridge JHL6340 controller powers off when idle, and wakes via WMI `force_power` (`boltd` / `intel-wmi-thunderbolt`) exposing the NHI (`03:00.0`, `8086:15d9`), the cable-facing PCIe Gen3 x4 tunnel (`02:01.0`, buses `04–38`, 351 MiB MMIO + 544 MiB 64-bit prefetch), and USB 3.1 xHCI (`39:00.0`, `8086:15db`). Domain `domain0` enforces **`security: user` (SL1)**, so external Thunderbolt PCIe enclosures require `boltctl` authorization. Privileged `lspci -vv` confirms that **none of the Sunrise Point-LP PCIe root ports (`00:1c.0`, `00:1c.5`, `00:1c.7`, `00:1d.0`) implements a PCIe PTM extended capability**, so add-in NICs (including I225/I226-T1) cannot use hardware PTM (`PTP_SYS_OFFSET_PRECISE`) on this host and fall back to software PHC reads (`PTP_SYS_OFFSET_EXTENDED`). See [hardware/thunderbolt-ptp-pps.md](hardware/thunderbolt-ptp-pps.md).
+- **Rear HDMI 2.0 uses an onboard LSPCON:** Because Kaby Lake-U does not natively output HDMI 2.0, the rear HDMI receptacle is driven through a MegaChips MCDP2800 LSPCON on DDI B (`card0-DP-1` / `AUX B` / `i2c-4`), not directly by `i2c-1` (`i915 gmbus dpc` / `card0-HDMI-A-1`, which shares DDI C with Type-C DisplayPort `card0-DP-2`). Neither display port provides a hardware PPS latch, and arbitrary I2C access (such as a DS3231 at `0x68`) through the LSPCON bridge is untested. See [hardware/hdmi-dp-i2c.md](hardware/hdmi-dp-i2c.md).
+
+## Documents
 
 | Document | Contents |
 |---|---|
-| [hardware/machine.md](hardware/machine.md) | Identity, CPU/clocksource, chipset, PCI topology, Thunderbolt 3 (`00:1c.0` / Alpine Ridge JHL6340), USB root hubs and devices, storage, and network/PTP summary |
-| [hardware/connectors.md](hardware/connectors.md) | External jacks and internal headers from the Intel NUC7i5BNB/NUC7i7BNB Technical Product Specification (J59951-008) |
-| [hardware/interfaces.md](hardware/interfaces.md) | PCH GPIO, legacy/LPSS UARTs, I219-V PTP, HD Audio (ALC283), CIR (`ITE8708`), CMOS RTC, I2C/SMBus/LSPCON, embedded controller, USB, PCIe/Thunderbolt, and the 2026-12-03 interrupt census |
-| [hardware/timekeeping.md](hardware/timekeeping.md) | Live `gpsd` and `chrony` configuration (including active `hwtimestamp *` on `eno1`), USB GPS receiver (`1546:01a7`), and PPS device state |
-| [hardware/possibilities.md](hardware/possibilities.md) | External PCIe/Thunderbolt routes and onboard software-timestampable events, clearly separating measured facts, published specs, and untested options |
-| [hardware/thunderbolt-ptp-pps.md](hardware/thunderbolt-ptp-pps.md) | Thunderbolt 3 PCIe and NVMe enclosures and discrete Intel Ethernet cards (I210-T1, I225/I226-T1, E810) that accept a wired GNSS PPS input |
-| [hardware/hdmi-dp-i2c.md](hardware/hdmi-dp-i2c.md) | Rear HDMI 2.0 (via MegaChips MCDP2800 LSPCON) and Type-C DisplayPort AUX as I2C, for a pulse or for a DS3231 RTC |
-| [hardware/dmic-pps.md](hardware/dmic-pps.md) | Internal 4-pin DMIC header PPS design: TPS Table 18 wiring, PDM injector circuit, and ALSA `LINK_SYNCHRONIZED` → `chrony` SOCK daemon |
-| [hardware/cir-pps.md](hardware/cir-pps.md) | Infrared receiver (`ITE8708` CIR / IRQ 11) PPS plan: Option A baseband rework, Option B shrouded 38 kHz optical emitter, and `pps-ite-cir` DKMS driver design |
-| [hardware/kernel-modules.md](hardware/kernel-modules.md) | Custom kernel modules needed for candidate PPS pathways (intent, kernel APIs, hardware prerequisites, and DKMS/build environment) |
+| [jack-ppsd/](jack-ppsd/README.md) | **How to build the input**, the daemon, its tests and the boot files |
+| [verification/REPORT.md](verification/REPORT.md) | **What was measured**, with caveats, open questions and next steps |
+| [verification/REVIEW.md](verification/REVIEW.md), [PLAN.md](verification/PLAN.md) | The review of the original designs, and the test plan that followed. Kept as written |
+| [verification/tools/](verification/tools) | The test programs used |
+| [hardware/machine.md](hardware/machine.md) | CPU, chipset, PCI, Thunderbolt, USB, storage and network |
+| [hardware/connectors.md](hardware/connectors.md) | External jacks and internal headers, from Intel's board specification |
+| [hardware/interfaces.md](hardware/interfaces.md) | Every bus and controller, checked for a way to take a pulse |
+| [hardware/timekeeping.md](hardware/timekeeping.md) | `chrony`, `gpsd` and the time sources |
+| [hardware/possibilities.md](hardware/possibilities.md) | External routes and onboard events, sorted into measured, published and untried |
+| [hardware/dmic-pps.md](hardware/dmic-pps.md) | Microphone header design |
+| [hardware/cir-pps.md](hardware/cir-pps.md) | Infrared receiver design |
+| [hardware/thunderbolt-ptp-pps.md](hardware/thunderbolt-ptp-pps.md) | Enclosures and network cards with a PPS input |
+| [hardware/hdmi-dp-i2c.md](hardware/hdmi-dp-i2c.md) | HDMI and DisplayPort as I2C |
+| [hardware/kernel-modules.md](hardware/kernel-modules.md) | Which routes need a custom kernel module |
 
-## Viable PPS / precision timing options
-
-Assumes a GNSS receiver with an exposed 3.3 V 1PPS pin—specifically the **SparkFun GPS Breakout - NEO-M9N, SMA (Qwiic)** ([GPS-17285](https://www.sparkfun.com/sparkfun-gps-breakout-neo-m9n-sma-qwiic.html): 30 ns RMS `TIMEPULSE`, native 3.3 V CMOS `PPS` header pin, configurable pulse width/polarity via `UBX-CFG-VALSET`, USB-C CDC-ACM `1546:01a9`)—that writing a custom DKMS kernel module is low effort (Secure Boot is disabled and headers/DKMS are already installed), and that building simple R/C or discrete logic interface circuits is cheap and easy. Rows are ordered roughly from tightest timing to loosest.
-
-| Approach | Expected Jitter | Cost / Effort |
-|---|---|---|
-| **MCU Ethernet PPS injector → `eno1` (`ptp0` / ART)**<br>Teensy 4.1 or STM32H7 emits a raw Ethernet / PTP Sync frame at a fixed hardware-timed delay after 1PPS; `eno1` hardware-timestamps RX against ART (`SO_TIMESTAMPING`) | ~0.2–2 µs (direct or quiet L2 switch; <100 ns MCU TX launch) | **~$25–$35** / **Low.** No NUC mods, no custom kernel module; small MCU sketch + ~50-line userspace `chrony` SOCK daemon |
-| **LAN PTP Grandmaster (Raspberry Pi 5) → `eno1` (`ptp0` / ART)**<br>Pi 5 with GPS+PPS running `ts2phc` + `ptp4l` over LAN; NUC runs stock `ptp4l` + `phc2sys` on `eno1` | ~0.2–2 µs (sub-µs on direct link / PTP switch) | **~$140** (board alone, plus PSU/accessories) / **Low.** Zero NUC mods, stock mainline drivers (`e1000e` + `linuxptp`) |
-| **Thunderbolt 3 PCIe dock/enclosure + Intel I210-T1**<br>3.3 V GNSS PPS into I210-T1 2×3 header (`SDP0`/`GND`), latched in NIC PHC; host synced via `PTP_SYS_OFFSET_EXTENDED` (root port lacks PTM) | ~1–5 µs host sync (~tens of ns at NIC pin) | **~$115–$145** bare open dock ($95 OwlTree JHL6340 + 12 V PSU + $18–$50 I210-T1) or **$220–$450** closed TB3 chassis (most are $200–$400 eGPU boxes) / **Low.** Stock `thunderbolt` + `igb` + `boltctl` auth (`security: user`) |
-| **[Internal 4-pin DMIC header](hardware/dmic-pps.md) → ALC283 (`pcm0c` + `WALCLK`/ART)**<br>1-IC logic circuit clocked by `DMIC_CLK` injects a 1PPS step on `DMIC_DAT` (192 kHz = 5.2 µs/sample), correlated to ALSA `LINK_SYNCHRONIZED` hardware timestamps | ~2–5 µs | **~$2–$5** (1.25 mm Aces plug + flip-flop/R-C parts) / **Low.** No board soldering, no custom kernel module (small ALSA → `chrony` SOCK daemon) |
-| **MicroSD slot (`3b:00.0`, RTS5229, native PCIe MSI IRQ 132)**<br>Passive MicroSD breakout wired to `CD#` (if deglitch can be minimized) or SDIO `DAT1` (`SDIO_INT`) + custom `pps-rtsx` kernel module (ASPM disabled) | ~5–15 µs (unverified until `CD#` debounce / `SDIO_INT` register behavior is tested) | **~$3** (MicroSD breakout + R/C level circuit) / **Low–Medium.** Zero NUC mods or opening chassis; custom PCI PPS kernel module (RTS5229 register details from Linux `rtsx_pci` source) |
-| **[Front IR receiver](hardware/cir-pps.md) → `ITE8708` CIR (IRQ 11)**<br>Option A: disconnect 3-pin optical IR module, wire baseband PPS via MOSFET; Option B: shrouded external 38 kHz IR LED (zero NUC mods) + custom `pps-ite-cir` module (`RXFTL = 1` + bit-offset subtraction) | ~5–15 µs (Option A baseband) / ~15–40 µs (Option B optical) | **$1–$5** (MOSFET or 555 + IR LED) / **Low–Medium.** Option B requires zero board mods; Option A requires SMD rework on an undocumented board + custom PNP PPS kernel module |
-| **USB 2.0 High-Speed MCU with SOF correlation**<br>Teensy 4.0 captures 1PPS and 125 µs USB SOF on one timer; small host kernel module correlates xHCI `MFINDEX` (`00:14.0`) to TSC | ~5–20 µs | **~$23** / **Low–Medium.** No NUC mods; small MCU sketch + small xHCI/USB correlation module |
-| **USB 2.0 High-Speed serial DCD (e.g., FT232H)**<br>GNSS 1PPS wired to DCD pin on a 480 Mbps USB-UART using stock `ftdi_sio` + `pps_ldisc` | ~125 µs (USB HS microframe grid) | **~$15** / **Very low.** Plug-and-play mainline drivers, no NUC mods (note: weaker than existing ~41–76 µs LAN NTP) |
-
-*Ruled out:* **Rear HDMI 2.0** (sits behind the MegaChips MCDP2800 LSPCON microcontroller, which firmware-debounces HPD and bridges DDC over AUX—even with a custom `i915` module it cannot deliver low-jitter edges), **onboard PCH GPIO / legacy UARTs** (disabled in ACPI / absent in hardware), and **removing Wi-Fi** (Intel 8265 is soldered down).
-
-## Key findings
-
-- **No onboard PPS, GPIO, or UART pin:** The board TPS documents no PPS pin, no GPIO header, and no COM header. On the running system, ACPI disables the PCH GPIO controller (`INT344B`) and all LPSS UART/I2C/SPI controllers (`_STA = 0`), the `/dev/ttyS*` slots have no 16550 hardware behind them, and the onboard Intel I219-V PHY (`eno1` / `/dev/ptp0`) has no Software Defined Pin (`n_external_timestamps = 0`, `n_programmable_pins = 0`, `pps_available = 0`).
-- **Onboard I219-V PTP is active for LAN NTP, not PPS:** `chrony` has `hwtimestamp *` active on `eno1` (using `ptp0` and `e1000e` ART cross-timestamping against the local Stratum 1 LAN server `ntp.donrude.com`), while the attached USB 1.10 full-speed u-blox 7 (`1546:01a7`, `/dev/ttyACM0`, `bInterval = 255` ms on its interrupt pipe) provides no PPS edge and `/sys/class/pps/` is currently empty.
-- **Thunderbolt 3 (`00:1c.0`) is the viable hardware-PPS expansion path:** The Alpine Ridge JHL6340 controller powers off when idle, and wakes via WMI `force_power` (`boltd` / `intel-wmi-thunderbolt`) exposing the NHI (`03:00.0`, `8086:15d9`), the cable-facing PCIe Gen3 x4 tunnel (`02:01.0`, buses `04–38`, 351 MiB MMIO + 544 MiB 64-bit prefetch), and USB 3.1 xHCI (`39:00.0`, `8086:15db`). Domain `domain0` enforces **`security: user` (SL1)**, so external Thunderbolt PCIe enclosures require `boltctl` authorization. Privileged `lspci -vv` confirms that **none of the Sunrise Point-LP PCIe root ports (`00:1c.0`, `00:1c.5`, `00:1c.7`, `00:1d.0`) implements a PCIe PTM extended capability**, so add-in NICs (including I225/I226-T1) cannot use hardware PTM (`PTP_SYS_OFFSET_PRECISE`) on this host and fall back to software PHC reads (`PTP_SYS_OFFSET_EXTENDED`). See [hardware/thunderbolt-ptp-pps.md](hardware/thunderbolt-ptp-pps.md).
-- **Rear HDMI 2.0 uses an onboard LSPCON:** Because Kaby Lake-U does not natively output HDMI 2.0, the rear HDMI receptacle is driven through a MegaChips MCDP2800 LSPCON on DDI B (`card0-DP-1` / `AUX B` / `i2c-4`), not directly by `i2c-1` (`i915 gmbus dpc` / `card0-HDMI-A-1`, which shares DDI C with Type-C DisplayPort `card0-DP-2`). Neither display port provides a hardware PPS latch, and arbitrary I2C access (such as a DS3231 at `0x68`) through the LSPCON bridge is untested. See [hardware/hdmi-dp-i2c.md](hardware/hdmi-dp-i2c.md).
+The hardware inventory was read on 2026-12-03 with Linux 6.8.0-151. The measurements were made on 2026-12-26 with 6.8.0-163.

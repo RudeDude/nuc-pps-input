@@ -1,6 +1,6 @@
 # Bus interfaces and pulse capability
 
-Verified on 2026-12-03 from sysfs, ACPI, PNP resources, `/proc/asound`, `/proc/interrupts`, `/proc/driver/rtc`, `ethtool`, `lsusb -v`, `boltctl`, `/boot/config-6.8.0-151-generic`, and the kernel journal. Connector names match [connectors.md](connectors.md). The I219 package pin list is from Intel document 612523, revision 2.02 (May 2015).
+Verified on 2026-12-03, with audio and infrared results added on 2026-12-26, from sysfs, ACPI, PNP resources, `/proc/asound`, `/proc/interrupts`, `/proc/driver/rtc`, `ethtool`, `lsusb -v`, `boltctl`, `/boot/config-6.8.0-151-generic`, and the kernel journal. Connector names match [connectors.md](connectors.md). The I219 package pin list is from Intel document 612523, revision 2.02 (May 2015).
 
 ## PCH GPIO
 
@@ -127,18 +127,18 @@ ALSA PCMs (`/proc/asound/pcm`):
 
 Capture widget graph on `codec#0`:
 
-- **Node `0x11` (`pcm0c`, "ALC283 Analog"):** Connected solely to pin `0x12` (`Pin Default 0x90a60120`: `[Fixed] Mic at Int N/A`, `Conn = Digital`, `Pin-ctls: IN`). This is the internal 4-pin digital microphone array header. Supported PCM rates: 44100, 48000, 96000, 192000 Hz at 16, 20, or 24 bits (5.208 µs/sample at 192 kHz). The input is decimated PDM clocked from the HDA link (`BCLK`, derived from the PCH 24 MHz crystal), which `snd_hda_intel` can cross-timestamp against CPU `ART` via `azx_get_crosststamp()` (`SND_PCM_AUDIO_TSTAMP_TYPE_LINK_SYNCHRONIZED`); see [dmic-pps.md](dmic-pps.md).
-- **Nodes `0x08` and `0x09`:** Additional Audio Input widgets (same rates/bit depths) connected only to mixers `0x23` and `0x22`, respectively. Neither is exposed as an ALSA PCM device (`Converter: stream=0`). Both mixers take pins `0x18`, `0x19`, `0x1a`, `0x1b`, `0x1d`, and mixer `0x0b`, with all inputs muted (`0x80`).
-- **Front 3.5 mm jack (Node `0x21`):** `Pin Default 0x02211010` (`[Jack] HP Out at Ext Front`, `OUT HP`, unsolicited tag `02` enabled). Configured as headphone output only; `0x21` is not in the connection list of capture mixers `0x22` or `0x23`.
-- **Unused analog input pins:** Pins `0x18`, `0x19`, `0x1a`, `0x1b` default to `0x411111f0` (`[N/A]`, no physical connection) and pin `0x1d` defaults to `0x4082c001` (`[N/A] Line In at Ext N/A`, port connectivity bits `01` = no physical connection).
+- **Node `0x11` (`pcm0c`, "ALC283 Analog"):** Connected solely to pin `0x12` (`Pin Default 0x90a60120`: `[Fixed] Mic at Int N/A`, `Conn = Digital`, `Pin-ctls: IN`). This is the internal 4-pin digital microphone array header. Supported PCM rates: 44100, 48000, 96000, 192000 Hz at 16, 20, or 24 bits (5.208 µs/sample at 192 kHz). The input is decimated PDM clocked from the HDA link (`BCLK`, derived from the PCH 24 MHz crystal), which `snd_hda_intel` can cross-timestamp against CPU `ART` via `azx_get_crosststamp()` (`SND_PCM_AUDIO_TSTAMP_TYPE_LINK_SYNCHRONIZED`); see [dmic-pps.md](dmic-pps.md). Tested on 2026-12-26: the hardware timestamps work, with 2 ns RMS of scatter once a driver scaling error is corrected ([report](../verification/REPORT.md), finding 1).
+- **Nodes `0x08` and `0x09`** (as first read, with the default codec model)**:** Additional Audio Input widgets (same rates/bit depths) connected only to mixers `0x23` and `0x22`, respectively. Neither is exposed as an ALSA PCM device (`Converter: stream=0`). Both mixers take pins `0x18`, `0x19`, `0x1a`, `0x1b`, `0x1d`, and mixer `0x0b`, with all inputs muted (`0x80`).
+- **Front 3.5 mm jack (Node `0x21`):** `Pin Default 0x02211010` (`[Jack] HP Out at Ext Front`, `OUT HP`, unsolicited tag `02` enabled). The BIOS describes it as headphone output only, but **it also works as a stereo input**. With the codec model `dell-headset-multi`, Linux offers "Headset Mic" (pin `0x19`) and "Headphone Mic" (pin `0x1a`), captured through node `0x08`. In "Headphone Mic" mode the tip and ring are two separate inputs: full scale about 1.6 V peak, input resistance about 4.7 kΩ, 1.885 V DC bias when unconnected. The microphone (sleeve) contact gave no usable signal.
+- **Other analog input pins:** Pins `0x18`, `0x19`, `0x1a`, `0x1b` default to `0x411111f0` (`[N/A]`, no physical connection) and pin `0x1d` defaults to `0x4082c001` (`[N/A] Line In at Ext N/A`). For `0x1a` at least, that is wrong: it reaches the front jack.
 
-HDA unsolicited responses (for GPIO or jack-detect on `0x21`) are messages on the HDA link sharing IRQ 141 (`snd_hda_intel:card0`); the driver does not register a PPS source.
+HDA unsolicited responses (for GPIO or jack-detect on `0x21`) are messages on the HDA link sharing IRQ 141 (`snd_hda_intel:card0`); the driver does not register a PPS source. [jack-ppsd](../jack-ppsd/README.md) takes the pulse from the audio samples instead, so it does not depend on interrupt timing.
 
 ## Infrared receiver (`ITE8708`)
 
 `ITE8708` at `\_SB_.PCI0.LPCB.CIR_` is bound to `ite-cir` as PNP `00:01` (I/O `0x3e0–0x3e7`, IRQ 11, DMA disabled). The kernel log registers `/dev/lirc0` (`root:video`, minor 0) as a raw IR receiver and raw IR transmitter. `/sys/class/rc/rc0/protocols` shows `[rc-6]` and `[lirc]` enabled (other standard protocols available). Module parameter `sample_period` is `8680` ns (`NSEC_PER_SEC / 115200`), meaning raw FIFO pulse-width quantization is 8.680 µs.
 
-The TPS (section 2.2.4.8, Figure 9 item E, Figure 15) describes a filtered consumer-IR receiver mounted on the bottom front edge of the board with no published header, cable, or pinout, and does not document an IR transmitter LED. Note that I/O `0x3e0–0x3e7` sits immediately below the empty `ttyS2` COM3 address (`0x3e8`). IRQ 11 fired 513 times over 8.74 days of uptime (up from 502 on 2026-11-30) with no userspace client open, showing ambient/stray triggers on the receiver.
+The TPS (section 2.2.4.8, Figure 9 item E, Figure 15) describes a filtered consumer-IR receiver mounted on the bottom front edge of the board with no published header, cable, or pinout, and does not document an IR transmitter LED. Note that I/O `0x3e0–0x3e7` sits immediately below the empty `ttyS2` COM3 address (`0x3e8`). IRQ 11 fired 513 times over 8.74 days of uptime (up from 502 on 2026-11-30) with no userspace client open, cause unknown. On 2026-12-26 it had not fired in 45 hours, and one remote button press raised 115 interrupts. Interrupt timing is in the [report](../verification/REPORT.md), finding 5.
 
 The embedded controller in TPS section 1.12.1 (`IT8987E-VG`, ACPI `PNP0C09`) is a separate ACPI device from `ITE8708`.
 

@@ -10,7 +10,7 @@ NUC7i7BNH is the tall kit (with 2.5-inch SATA bay) built on board NUC7i7BNB (`AA
 
 Rear (Figure 10): USB Type-C, two USB 3.0 Type-A ports, RJ-45, HDMI Type-A, 12–19 V DC jack (5.5 mm outer / 2.5 mm inner, center positive, 10 A maximum).
 
-Front (Figure 9): power button, 3.5 mm headphone/microphone jack, two USB 3.0 Type-A ports (one charging), consumer-infrared (CIR) sensor. On the running system, the ALC283 codec programs the 3.5 mm jack as a headphone output only; the sole exposed ALSA capture path is the internal digital microphone array (see [interfaces.md](interfaces.md)).
+Front (Figure 9): power button, 3.5 mm headphone/microphone jack, two USB 3.0 Type-A ports (one charging), consumer-infrared (CIR) sensor. By default Linux uses the 3.5 mm jack as a headphone output only. With a codec setting, its tip and ring become two inputs, and it now carries a PPS signal (see [jack-ppsd](../jack-ppsd/README.md) and [interfaces.md](interfaces.md)).
 
 ### Rear Type-C and HDMI 2.0 routing
 
@@ -40,7 +40,7 @@ Bottom side (Table 14):
 | J | BIOS security jumper |
 | K | HDMI CEC header, 1.25 mm |
 
-The Intel Wireless-AC 8265 module (`3a:00.0`) is **soldered directly onto the motherboard** (non-removable; there is no M.2 E-key wireless socket, which is why the TPS publishes no wireless socket pin table). One PCH USB 2.0 port (`usb1-port8` / `HS08`, `connect_type=hardwired`) is dedicated to its Bluetooth function (`8087:0a2b`).
+The Intel Wireless-AC 8265 module (`3a:00.0`) is **soldered directly onto the motherboard** (non-removable, as the [NUC Blog review](https://nucblog.net/2017/04/kaby-lake-i7-nuc-review/) confirms, although the TPS calls it an "M.2 2230 Wireless module"). One PCH USB 2.0 port (`usb1-port8` / `HS08`, `connect_type=hardwired`) is dedicated to its Bluetooth function (`8087:0a2b`).
 
 No table in the TPS names a signal `GPIO`, `PPS`, `UART`, `TX`, `RX`, `DCD`, `RI`, `CTS`, `DSR`, `RTS`, or `SDP`.
 
@@ -83,7 +83,7 @@ Pin 3 shares the power-switch function with front-panel pin 6. Pin 4 is HDMI CEC
 - **Digital microphone (Table 18):** Aces 4-pin housing: `GND`, `+3V3_DMIC`, `DMIC_CLK`, `DMIC_DAT`.
 - **HDD LED ring (Table 19):** Same 4-pin housing: `+5 V standby`, `R`, `G`, `B` (LED outputs; BIOS options in Table 26).
 - **M.2 M-key (Table 17):** Standard M.2 SATA/PCIe x4 pinout. Sidebands listed include `SUSCLK` (32 kHz output, 0/3.3 V, pin 68), `PEWAKE#`, `CLKREQ#`, `PERST#`, `DEVSLP` (output), and `DAS/DSS#` / `LED1#`. Pins 40 and 42 (M.2 SMBus clock/data) are marked **N/C**. The boot NVMe SSD (`3c:00.0`) occupies this socket.
-- **Micro SD (Table 24):** Card detect, `DAT0–DAT3`, `CLK`, `CMD`, `3.3 V`, `GND`. Wired to the Realtek RTS5229 PCIe reader (`3b:00.0`), not to a Linux-exposed PCH GPIO.
+- **Micro SD (Table 24):** Card detect, `DAT0–DAT3`, `CLK`, `CMD`, `3.3 V`, `GND`. Wired to the Realtek RTS5229 PCIe reader (`3b:00.0`), not to a Linux-exposed PCH GPIO. Card detect is a switch in the socket, not a card contact, so a plug-in breakout cannot drive it.
 - **Processor fan header (Table 27):** Maximum 0.5 A; pin names not tabulated in the TPS.
 - **CIR sensor (section 2.2.4.8, Figure 9 item E, Figure 15, Table 3 item J):** Filtered infrared receiver mounted on the bottom front edge of the board for Microsoft CIR (RC-6). No pin names, cable, or header are published. Driven by `ite-cir` (`ITE8708`); see [interfaces.md](interfaces.md).
 - **RTC coin cell (section 1.9, Table 2 item C):** CR2032 for CMOS RTC/NVRAM, specified at ±13 minutes/year at 25 °C with 3.3 V standby applied. Not a signal header.
