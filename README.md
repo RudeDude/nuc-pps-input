@@ -19,7 +19,7 @@ The audio chip samples the pulse at 192 kHz. The audio controller latches its ow
 | Pulse-to-pulse jitter, real pulses from a u-blox NEO-M9N | **19.5 ns RMS**, including the receiver's own jitter |
 | The jack alone, with a test signal from another computer | 3 to 5 ns RMS |
 | Delay change when the audio device is reopened | too small to measure (under 15 ns) |
-| Pulses missed in the first 38 minutes under chrony | 0 of 2,291 |
+| Pulses missed in the first 69 minutes under chrony | 0 of 4,103 |
 
 **Not proven yet**
 
@@ -34,7 +34,7 @@ The method, every measurement and the caveats are in the [verification report](v
 
 - **A Linux driver bug affects hardware audio timestamps above 48 kHz.** At 192 kHz it adds 4.2 µs RMS of error. The daemon corrects it, leaving 2 ns. [Details](verification/REPORT.md#finding-1-the-driver-mis-scales-hardware-audio-timestamps-above-48-khz).
 - **CPU sleep dominates interrupt timing.** Interrupts from the infrared receiver scattered by 83 µs with normal sleep states and 3.3 µs with deep sleep held off. Any interrupt-based PPS on this machine needs that. The jack does not.
-- **The jack caught a clock error that NTP could not see.** With fast polling, the LAN time source has a standard deviation of about 11 µs. Then a test run of `ptp4l` changed the network card's timestamp filter, chrony lost its hardware receive timestamps, and the NUC's clock moved by about 50 µs. chrony's own figures showed almost nothing. [Details](verification/REPORT.md#finding-7-the-jack-exposed-a-clock-error-that-ntp-could-not-see).
+- **The jack caught a clock error that NTP could not see.** With fast polling, measurements from the LAN time source have a standard deviation of about 11 µs. Then a test run of `ptp4l` changed the network card's timestamp filter, chrony lost its hardware receive timestamps, and the NUC's clock moved by about 50 µs. chrony's own figures showed almost nothing. [Details](verification/REPORT.md#finding-7-the-jack-exposed-a-clock-error-that-ntp-could-not-see).
 
 ## Options compared
 
@@ -43,7 +43,7 @@ The method, every measurement and the caveats are in the [verification report](v
 | Approach | Jitter | Cost / effort | Status |
 |---|---|---|---|
 | **[Front headset jack](jack-ppsd/README.md)**<br>PPS through two resistors into the ALC283, timed by `jack-ppsd` | **~20 ns RMS, measured** (receiver included). Fixed delay unknown | Under $5. No case opening, no kernel module | **Working, on trial** |
-| **NTP from a LAN Stratum 1 server**, hardware timestamps on `eno1` | ~11 µs, measured on a quiet network. A constant error up to ~215 µs would not show | Free | **In use** |
+| **NTP from a LAN Stratum 1 server**, hardware timestamps on `eno1` | ~11 µs measurement std-dev on a quiet network. A constant error up to ~215 µs would not show | Free | **In use** |
 | **[Internal DMIC header](hardware/dmic-pps.md)**<br>Logic circuit injects a step on `DMIC_DAT` | Not measured. Its timestamps passed the same test as the jack's | $2-5. Case opened, no board soldering | Backup if the jack fails |
 | **[Thunderbolt 3 enclosure + Intel I210-T1](hardware/thunderbolt-ptp-pps.md)**<br>PPS latched in the card's own clock | Tens of ns at the card, ~1-5 µs to the system clock | $115-450. Stock drivers | Not tried. Could also measure the jack's fixed delay |
 | **[Infrared receiver](hardware/cir-pps.md)** (`ITE8708`, IRQ 11) | 3.3 µs through the IR window, measured with a TV remote and deep sleep held off. 83 µs otherwise | $1-5, plus a custom kernel module | Fallback only |
@@ -65,8 +65,8 @@ If the NUC takes time from a PTP grandmaster, do not let `phc2sys` and `chronyd`
 
 - **No onboard PPS, GPIO or UART pin.** The board specification lists none. ACPI disables the PCH GPIO, UART, I2C and SPI controllers, and the `/dev/ttyS*` nodes have no hardware behind them.
 - **`eno1` has a PTP clock but no timing input.** The I219-V timestamps packets in hardware, which chrony uses, but it has no external timestamp pin.
-- **Thunderbolt 3 (`00:1c.0`) is the viable hardware-PPS expansion path:** The Alpine Ridge JHL6340 controller powers off when idle, and wakes via WMI `force_power` (`boltd` / `intel-wmi-thunderbolt`) exposing the NHI (`03:00.0`, `8086:15d9`), the cable-facing PCIe Gen3 x4 tunnel (`02:01.0`, buses `04–38`, 351 MiB MMIO + 544 MiB 64-bit prefetch), and USB 3.1 xHCI (`39:00.0`, `8086:15db`). Domain `domain0` enforces **`security: user` (SL1)**, so external Thunderbolt PCIe enclosures require `boltctl` authorization. Privileged `lspci -vv` confirms that **none of the Sunrise Point-LP PCIe root ports (`00:1c.0`, `00:1c.5`, `00:1c.7`, `00:1d.0`) implements a PCIe PTM extended capability**, so add-in NICs (including I225/I226-T1) cannot use hardware PTM (`PTP_SYS_OFFSET_PRECISE`) on this host and fall back to software PHC reads (`PTP_SYS_OFFSET_EXTENDED`). See [hardware/thunderbolt-ptp-pps.md](hardware/thunderbolt-ptp-pps.md).
-- **Rear HDMI 2.0 uses an onboard LSPCON:** Because Kaby Lake-U does not natively output HDMI 2.0, the rear HDMI receptacle is driven through a MegaChips MCDP2800 LSPCON on DDI B (`card0-DP-1` / `AUX B` / `i2c-4`), not directly by `i2c-1` (`i915 gmbus dpc` / `card0-HDMI-A-1`, which shares DDI C with Type-C DisplayPort `card0-DP-2`). Neither display port provides a hardware PPS latch, and arbitrary I2C access (such as a DS3231 at `0x68`) through the LSPCON bridge is untested. See [hardware/hdmi-dp-i2c.md](hardware/hdmi-dp-i2c.md).
+- **Thunderbolt 3 (`00:1c.0`) can take an external PCIe card, without PTM.** The Alpine Ridge JHL6340 controller powers off when idle and wakes on demand, providing a PCIe Gen3 x4 tunnel. Thunderbolt security is `user` (SL1), so an enclosure needs `boltctl` approval. None of the PCH PCIe root ports implements PCIe Precision Time Measurement (PTM), so an add-in card such as an I210 or I226 latches PPS in its own clock and must be read over PCIe in software (`PTP_SYS_OFFSET_EXTENDED`). See [hardware/thunderbolt-ptp-pps.md](hardware/thunderbolt-ptp-pps.md).
+- **Rear HDMI 2.0 sits behind a converter.** Kaby Lake-U has no native HDMI 2.0 output, so the rear port runs through an onboard MegaChips MCDP2800 DisplayPort-to-HDMI converter on DDI B (`i2c-4`), while the Type-C port carries DisplayPort on DDI C. Neither video port has a hardware pulse latch, and arbitrary I2C through the converter is untested. See [hardware/hdmi-dp-i2c.md](hardware/hdmi-dp-i2c.md).
 
 ## Documents
 
@@ -75,7 +75,7 @@ If the NUC takes time from a PTP grandmaster, do not let `phc2sys` and `chronyd`
 | [jack-ppsd/](jack-ppsd/README.md) | **How to build the input**, the daemon, its tests and the boot files |
 | [ptp/](ptp/README.md) | **Going live**: following the jack as `GPSJ` and serving PTP. Not installed yet |
 | [verification/REPORT.md](verification/REPORT.md) | **What was measured**, with caveats, open questions and next steps |
-| [verification/REVIEW.md](verification/REVIEW.md), [PLAN.md](verification/PLAN.md) | The review of the original designs, and the test plan that followed. Kept as written |
+| [verification/REVIEW.md](verification/REVIEW.md), [verification/PLAN.md](verification/PLAN.md) | The review of the original designs, and the test plan that followed. Kept as written |
 | [verification/tools/](verification/tools) | The test programs used |
 | [hardware/machine.md](hardware/machine.md) | CPU, chipset, PCI, Thunderbolt, USB, storage and network |
 | [hardware/connectors.md](hardware/connectors.md) | External jacks and internal headers, from Intel's board specification |

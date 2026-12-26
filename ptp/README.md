@@ -22,7 +22,7 @@ python3 jack-ppsd/trial_check.py
 
 Go ahead if no pulses are missing, or only a few that you can explain, and the "late" column stays within about 10 µs over at least several usable hours.
 
-Then put the suggested number after `offset` in `jack-ppsd/gpsj-chrony.conf`. It now holds `0.000156`, from the first half hour.
+Then put the suggested number after `offset` in `jack-ppsd/gpsj-chrony.conf`. It now holds `0.000156`, from the first 30 minutes of the trial (before the `ptp4l` test).
 
 ## 2. Switch chrony to GPSJ
 
@@ -34,7 +34,7 @@ sudo install -m 644 jack-ppsd/gpsj-chrony.conf /etc/chrony/conf.d/jack-ppsd.conf
 sudo systemctl restart chrony jack-ppsd
 ```
 
-This also installs the newer daemon, which reports jitter without chrony's corrections mixed in. After about 3 minutes:
+This rebuilds and installs the current daemon (updating any older trial binary so jitter is reported on the audio clock without chrony's corrections mixed in). After about 3 minutes:
 
 | Check | Expect |
 |---|---|
@@ -64,7 +64,7 @@ sudo systemctl enable --now phc2sys-gm ptp4l-gm ptp-gm-status
 | `journalctl -u phc2sys-gm -n 3` | a small, steady `rms` in ns |
 | `sudo phc_ctl eno1 cmp` | about `-37000000000ns`: the card runs on TAI, 37 s ahead of UTC |
 | `hwstamp_ctl -i eno1` | `rx_filter 1` |
-| `tail -3 /var/log/chrony/measurements.log` | the Pi's lines still end in `H` |
+| `tail -3 /var/log/chrony/measurements.log` | after ~15 s (once chrony re-locks across the +37 s card step), the Pi's lines still end in `H` |
 
 To test from **another** Linux computer without changing its clock:
 
@@ -76,7 +76,7 @@ It should pick the NUC as best master and print offsets.
 
 ## 4. Reboot test
 
-Starting at boot has never been tested. The NUC routes the LAN, so choose a quiet time. Afterwards, repeat the checks above. PTP waits until chrony is synchronised.
+Starting at boot has never been tested. The NUC routes the LAN, so choose a quiet time. Afterwards, repeat the checks above, and confirm in `journalctl -u jack-ppsd` that desktop or `gdm` `wireplumber` / `pipewire` did not claim `hw:0,0` (`Device or resource busy`). PTP waits until chrony is synchronised.
 
 ## Do not run plain `ptp4l` on the NUC
 
@@ -93,6 +93,7 @@ Do not enable Ubuntu's `phc2sys@eno1` service either. It sets the system clock f
 ## Limits
 
 - **PTP cannot be more accurate than the system clock.** The jack's fixed delay was set by comparing with the Pi over the LAN, so all clients may share a constant error of up to about 200 µs. The files say so: `delay 0.0004` for chrony's clients and accuracy `0x28` (250 µs) for PTP. Improve both once the delay is measured.
+- **`chronyd` assumes a `hwtimestamp` NIC clock runs free.** When `phc2sys-gm` starts, it steps `ptp0` by +37 s and then steers it from `CLOCK_REALTIME`. The step resets chrony's PHC regression, briefly dropping NTP receive timestamps to `K` for a couple of polls before `H` returns. Test fallback by stopping `jack-ppsd` and checking that chrony tracks the Pi cleanly while `phc2sys-gm` is running; `chrony.conf(5)` recommends putting `ptp4l` and `phc2sys` on a virtual PHC (`/sys/class/ptp/ptp0/n_vclocks`, supported up to 20 on `ptp0`) if steering physical `ptp0` disturbs chrony's hardware timestamps.
 - Most switches do not support PTP and add their own variation.
 - The 37 s offset is set in three files: `ptp4l-gm.conf`, `phc2sys-gm.service` and `ptp-gm-status`. It changes only if a new leap second is announced. This NUC's leap second table lists none and is valid until 2027-06-28.
 

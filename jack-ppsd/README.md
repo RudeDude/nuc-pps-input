@@ -2,7 +2,7 @@
 
 Times a GNSS pulse-per-second signal on the front headset jack of an Intel NUC7i7BNH and passes it to chrony. All measurements are in the [verification report](../verification/REPORT.md).
 
-**Status, 2026-12-26:** works with real GNSS pulses at 19.5 ns RMS pulse to pulse, receiver included. The service has run for its first half hour. Starting after a reboot has not been tested. The jack's fixed delay is not known, so chrony measures the pulse but does not follow it yet.
+**Status, 2026-12-26:** works with real GNSS pulses at 19.5 ns RMS pulse to pulse, receiver included. In the first 69 minutes under chrony it timed 4,103 of 4,103 pulses. Starting after a reboot has not been tested. The jack's fixed delay is not known, so chrony measures the pulse but does not follow it yet.
 
 ## Wiring
 
@@ -45,6 +45,8 @@ sudo ./jack-ppsd -v -t 120
 
 After about 25 seconds it should report that it learnt the pulse shape, then print a line for each pulse. Look for a step between about 0.1 and 0.5 of full scale and no `CLIPPING`.
 
+**Desktop audio daemons.** `jack-ppsd` needs exclusive capture access to `hw:0,0` (`ALC283 Analog`), and during setup it closes the PCM stream for several seconds while switching `Capture Source`. If a desktop or `gdm` session's `wireplumber` / `pipewire` holds `hw:0,0` open (`Device or resource busy`) or changes `Capture Source`, stop it for a manual test or disable the onboard analog audio profile in WirePlumber so it leaves `hw:0` alone at boot and login.
+
 ## Install
 
 ```bash
@@ -76,7 +78,7 @@ Then reboot.
 The steps are in [ptp/README.md](../ptp/README.md). It uses `trial_check.py` to judge the trial and `gpsj-chrony.conf` as the final chrony setting. The reasons:
 
 1. **Set the fixed delay.** chrony's `offset` option cancels it: if pulses read 156 µs late, use `offset 0.000156`. Matching another clock over the LAN also copies that path's error. A second PPS input fed by the same receiver, such as an Intel I210, would measure it properly.
-2. **Remove `noselect`.** Keep at least one NTP server, because the pulse does not say which second it marks. Do not use chrony's `lock` option for this.
+2. **Remove `noselect`.** Keep at least one NTP server, because the pulse does not say which second it marks. Do not use chrony's `lock` option for this: `lock` only pairs with another local refclock, not an NTP server.
 3. **Leave out the antenna cable** if the receiver already corrects for it. This one does (`CFG-TP-ANT_CABLEDELAY` = 40 ns).
 
 ## How it works
@@ -98,7 +100,7 @@ It sets the jack up again if the plug is pulled, another program changes the inp
 | `-i SECONDS` | time between pulses | 1 |
 | `-p auto\|pos\|neg` | polarity | auto |
 | `-l N` | pulses to learn from, 4 to 64 | 16 |
-| `-t SECONDS` | stop after this long | run on |
+| `-t SECONDS` | stop after this many seconds of capture (excludes plug wait and setup) | run on |
 | `-n` | leave the mixer and jack alone | set them up |
 | `-D`, `-C` | ALSA capture and control devices | `hw:0,0`, `hw:0` |
 | `-r PREFIX` | replay a recording made with `jack_rec` | |

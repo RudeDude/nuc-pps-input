@@ -9,6 +9,7 @@ because kernel timestamps shift the system clock (REPORT.md, finding 7).
 """
 import datetime as dt
 import glob
+import gzip
 import sys
 
 import numpy as np
@@ -20,16 +21,15 @@ BLOCK = 900         # seconds
 SETTLE = 900        # ignored after the first pulse, while chrony settles
 
 
-def rows(name):
+def rows(name, keep=None):
     """Data lines of a log and its rotated copies, as (unix time, fields), in time order."""
     out = []
     for path in glob.glob(LOGS + name + ".log*"):
-        if path.endswith(".gz"):
-            continue
-        with open(path, errors="replace") as f:
+        opener = gzip.open if path.endswith(".gz") else open
+        with opener(path, "rt", errors="replace") as f:
             for line in f:
                 p = line.split()
-                if len(p) > 6 and p[0][:2] == "20":
+                if len(p) > 6 and p[0][:2] == "20" and (keep is None or keep(p)):
                     t = dt.datetime.fromisoformat(f"{p[0]}T{p[1][:15]}+00:00").timestamp()
                     if t >= START:
                         out.append((t, p))
@@ -40,7 +40,7 @@ def local(t):
     return dt.datetime.fromtimestamp(t).strftime("%m-%d %H:%M")
 
 
-pulses = [(t, float(p[7]) * 1e6) for t, p in rows("refclocks") if p[2] == REFID and p[6] != "-"]
+pulses = [(t, float(p[7]) * 1e6) for t, p in rows("refclocks", lambda p: p[2] == REFID and p[6] != "-")]
 if len(pulses) < 2 * SETTLE:
     sys.exit(f"only {len(pulses)} pulses from {REFID}: too few to judge")
 t, late = np.array(pulses).T

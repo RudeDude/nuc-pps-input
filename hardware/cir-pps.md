@@ -18,9 +18,9 @@ Statements follow the repository's provenance convention:
 | CPU sleep states | Jitter per pulse, whole chain | Worst interrupt delay |
 |---|---|---|
 | Normal | 83 µs RMS | 296 µs |
-| Limited to C1 | 3.3 µs RMS | 36 µs |
+| Limited to C1 | 3.3 µs RMS | 33 µs (36 µs after 10 ms idle) |
 
-The chip samples every 8.68 µs, which alone could account for 2.4 µs. Averaging over a burst made it worse, because the chip's byte clock wanders by several µs.
+The chip samples every 8.68 µs, which alone could account for 2.5 µs. Averaging over a burst made it worse, because the chip's byte clock wanders by several µs.
 
 ---
 
