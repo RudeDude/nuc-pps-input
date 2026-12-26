@@ -89,3 +89,4 @@ If the NUC takes time from a PTP grandmaster, do not let `phc2sys` and `chronyd`
 | [hardware/kernel-modules.md](hardware/kernel-modules.md) | Which routes need a custom kernel module |
 
 The hardware inventory was read on 2026-12-03 with Linux 6.8.0-151. The measurements were made on 2026-12-26 with 6.8.0-163.
+
