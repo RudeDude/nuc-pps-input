@@ -23,4 +23,4 @@ if [ -e "$DRV/$DEV" ]; then echo "$DEV" > "$DRV/unbind"; fi
 # Linux 6.8 disables a PNP device when its driver detaches, so turn it back on.
 echo activate > "$SYS/resources"
 cat "$SYS/resources"
-"$HERE/cir_probe" "$BASE" "${1:-10}"
+"$HERE/cir_probe" "$BASE" "${1:-10}" ${2:+"$2"}

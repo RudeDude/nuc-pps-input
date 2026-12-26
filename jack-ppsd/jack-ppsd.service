@@ -1,0 +1,25 @@
+[Unit]
+Description=PPS on the headset jack, for chrony
+After=sound.target chrony.service
+
+[Service]
+# Left (tip) channel, 1 pulse per second, polarity found automatically.
+ExecStart=/usr/local/sbin/jack-ppsd -s /run/chrony.jack.sock
+Restart=always
+RestartSec=30
+# Root owns chrony's socket and the sound device, so no other privilege is needed.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=char-alsa rw
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

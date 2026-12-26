@@ -97,6 +97,22 @@ The system clock figures are worse because chrony was steering that clock from t
 
 The daemon also passed 12 simulated tests with known answers (`jack-ppsd/test_ppsd.py`). Pulses sent to a private chrony 37.250 µs late were logged at -37.230 µs, which confirms the sign.
 
+## Finding 5: IR port jitter is a few µs, if the CPU is kept out of deep sleep
+
+A TV remote repeats its code every 45.1 ms, and each repeat restarts the receiver. The regularity of those restarts tests the whole chain: remote, IR receiver, sampling and interrupt. The normal `ite-cir` driver was traced, not changed.
+
+| CPU sleep states | Jitter per pulse, whole chain | First interrupt late by, worst |
+|---|---|---|
+| Normal | 83 µs RMS (10 presses) | 296 µs |
+| Limited to C1 | **3.3 µs RMS** (17 presses, 95% range 2.4 to 4.2) | 36 µs |
+
+- A free-running 8.68 µs sampler alone would give 2.4 µs, so sampling could account for most of it. Whether sampling locks to the edge is still unknown.
+- The chip's byte clock wanders by 6 to 8 µs within one burst. Averaging over a burst therefore made the result worse (8.0 µs), and lateness figures below about 10 µs are not reliable.
+- The estimates in `hardware/cir-pps.md` (5-15 µs wired, 15-40 µs optical) are too low with normal sleep states and too high with sleep limited.
+- The jack is still several hundred times steadier, and its hardware timestamps do not depend on CPU sleep.
+
+The fixed delay through the IR receiver is unknown. Reproduce with `cir_jitter.sh` and `cir_jitter.py`.
+
 ## Build plan
 
 **1. Input circuit.** Do not connect the PPS pin directly. Calculated from the measured full scale, not yet built:
@@ -132,6 +148,7 @@ The step would be about 0.41 to 0.58 V, or 26 to 36% of full scale, for an input
 
 - `hardware/dmic-pps.md`: chrony offset sign (review item 1), the time mapping (item 2), the scaling fix (finding 1), and whole-edge matching.
 - `README.md` and `hardware/interfaces.md`: the headset jack can be an input.
+- `hardware/cir-pps.md`: replace the jitter estimates with finding 5, and make limiting CPU sleep a requirement, not an option.
 - Remaining items in REVIEW.md. The IRQ pinning advice in `hardware/cir-pps.md` is already corrected.
 
 ## Temporary changes still active on the NUC

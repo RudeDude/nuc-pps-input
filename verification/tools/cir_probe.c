@@ -4,7 +4,8 @@
  * Run it through cir_probe.sh, which detaches the ite-cir driver first.
  * Uses no interrupts. Registers and values follow Linux 6.8 ite-cir.c/.h.
  *   gcc -O2 -Wall -o cir_probe cir_probe.c
- *   sudo ./cir_probe [io_base] [triggers]
+ *   sudo ./cir_probe [io_base] [triggers] [raw_file]
+ * raw_file gets every byte with the time it was first seen, for cir_jitter.py.
  */
 #include <errno.h>
 #include <stdint.h>
@@ -45,11 +46,14 @@ static void idle_rx(void)	/* as it8708_idle_rx() */
 int main(int argc, char **argv)
 {
 	static uint8_t b[MAXB];
+	static int64_t seen[MAXB], gap[MAXB];
+	FILE *raw = NULL;
 	int want = 10, aligned = 0, streamed = 0, rearmed = 0, done = 0;
 
 	if (argc > 1) base = strtoul(argv[1], NULL, 0);
 	if (argc > 2) want = atoi(argv[2]);
 	if (want < 1) return 2;
+	if (argc > 3 && !(raw = fopen(argv[3], "w"))) { perror(argv[3]); return 1; }
 	if (ioperm(base, 8, 1)) {
 		fprintf(stderr, "ioperm(0x%x): %s (root needed, lockdown off)\n", base, strerror(errno));
 		return 1;
@@ -76,22 +80,27 @@ int main(int argc, char **argv)
 	idle_rx();
 	printf("MSTCR=%02x (threshold bits %s)  RCR=%02x\n", rd(MSTCR),
 	       (rd(MSTCR) & FIFOTL) ? "NOT ACCEPTED" : "accepted: 1 byte", rd(RCR));
-	printf("press a TV remote button %d times, slowly (60 s limit)\n", want);
+	printf("press a TV remote button %d times, slowly (%d s limit)\n", want, 6 * want);
 	fflush(stdout);
 
-	int64_t limit = now() + 60000000000LL;
+	int64_t limit = now() + 6000000000LL * want;
 	while (done < want && now() < limit) {
 		if (!(rd(RFSR) & RXFBC))
 			continue;
-		int64_t t0 = now(), tl = t0;
+		int64_t t0 = now(), tl = t0, prev = t0, tc;
 		int n = 0;
 		while (now() - t0 < WINDOW_NS && n < MAXB) {
 			int c = rd(RFSR) & RXFBC;
+			tc = now();
 			while (c-- > 0 && n < MAXB) {
+				seen[n] = tc; gap[n] = tc - prev;
 				b[n++] = rd(DR);
 				tl = now();
 			}
+			prev = tc;
 		}
+		for (int i = 0; raw && i < n; i++)
+			fprintf(raw, "%d %d %02x %lld %lld\n", done, i, b[i], (long long)seen[i], (long long)gap[i]);
 		int tail_ff = 0, lead = 0, bits = n * 8;
 		for (int i = n - 1; i >= 0 && b[i] == 0xff; i--) tail_ff++;
 		/* LSB first; 0 = mark (IR present), as ite_decode_bytes() */
@@ -121,7 +130,7 @@ int main(int argc, char **argv)
 	wr(RCR, rd(RCR) & ~RXEN);
 	idle_rx();
 	if (!done) {
-		printf("RESULT: no IR seen in 60 s\n");
+		printf("RESULT: no IR seen\n");
 		return 1;
 	}
 	printf("\nRESULT over %d triggers\n", done);
