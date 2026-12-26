@@ -1,0 +1,135 @@
+# Verification report, 2026-12-26
+
+**Recommendation: build the PPS input on the front headset jack.** It needs no custom kernel module, no soldering inside the case and no opened case. A test edge played by another computer was timed to 5 ns RMS, and reopening the audio device did not change the delay by a measurable amount. The fixed delay and a real GNSS pulse are still untested.
+
+Host: Intel NUC7i7BNH, Realtek ALC283 (subsystem `8086:2068`), Ubuntu 6.8.0-163-generic, chrony 4.5. The plan is in [PLAN.md](PLAN.md) and the claims under test are in [REVIEW.md](REVIEW.md). Raw outputs stay in `verification/results/`, which git ignores.
+
+## Goal
+
+A GNSS-fed Stratum 1 server that can also serve PTP, ideally as steady as the current Raspberry Pi 3 (std-dev 100-138 ns, as reported by Don). The acceptable limit is 10 µs accuracy and 100 µs std-dev. Opening the case is allowed. The headset jack is preferred because others could repeat it.
+
+The plan says to stop if stage 4 is accurate enough. That does not apply, because a network source cannot make this a Stratum 1 server.
+
+## Results
+
+| Stage | Result | Key number | Review items |
+|---|---|---|---|
+| 0 Baseline | Done | CPUs 0+2 and 1+3 share cores | CPU 2 is not a spare core: confirmed. Item 7 is out of date: `GPS0` is no longer configured, so chrony would log "Invalid lock refid" and run the PPS unlocked. |
+| 1 Audio timestamps | **Pass** | 2 ns RMS after correction, 4.2 µs before | Item 2 confirmed: `avail` varies by 650-830 µs. New: a driver scaling bug, below. |
+| 2 IR receiver | **Pass** | 69.43 µs per byte; 10 of 10 on every check | Items 4, 5 and 6 supported |
+| 3 Headset jack | **Pass** | 5 ns RMS edge jitter | Jack usable: confirmed. Microphone contact wired: **not confirmed**. The earpiece contacts work instead. |
+| 4 LAN path | **Pass** | std-dev 14.7 to 10.6 µs; 95th percentile 59.5 to 12.7 µs | Its fixed offset cannot be checked, as the review said |
+
+Items 1, 3, 8, 9 and 10 were not tested on this host.
+
+## Finding 1: the driver mis-scales hardware audio timestamps above 48 kHz
+
+`azx_get_sync_time()` adds the position inside the current link frame as `wallclk_cycles / (500 * runtime->rate)`. The cycles are 24 MHz and a link frame always lasts 1/48000 s, so the divisor should use 48000, not the stream rate. At 192 kHz, up to 20.8 µs is recorded as 5.2 µs.
+
+| Rate | Driver, RMS | Predicted from the bug | Corrected, RMS |
+|---|---|---|---|
+| 48 kHz | 0 ns | 0 ns | 0 ns |
+| 96 kHz | 2836 ns | 2854 ns | 1 ns |
+| 192 kHz | 4258 ns | 4272 ns | 2 ns |
+
+Software can undo it without a kernel change:
+
+```text
+frames = floor(T_aud * rate)
+T_aud' = frames/rate + (T_aud - frames/rate) * rate/48000
+```
+
+The same line was in mainline (`sound/hda/common/controller.c`) on 2026-12-26. One web search found no existing fix. Check the ALSA mailing list before reporting it.
+
+The 2 ns figure shows that the audio and system timestamps agree, probably because both come from one crystal. It is not PPS accuracy.
+
+## Finding 2: how to turn the jack into a stereo input
+
+1. Set the codec model to `dell-headset-multi` and reconfigure. No program may hold the sound controls open; here `wireplumber` had to be stopped.
+2. Record briefly from the internal microphone. Otherwise its converter (`0x11`) keeps a stale stream number, and capture from the jack's converter (`0x08`) fails with an I/O error.
+3. Plug in, and select **Headset Mic** for about 3 seconds.
+4. Select **Headphone Mic**. The jack is now a two-channel input and cannot play sound.
+
+Step 3 matters. Selecting Headphone Mic directly gave -87 dBFS, the same as unplugged. The likely reason, from the source, is that coefficients `0x1b` and `0x32` are set only by the earlier modes.
+
+| Test | Left | Right |
+|---|---|---|
+| Voice into left earpiece | -20 dBFS | -43 dBFS |
+| Voice into right earpiece | -43 dBFS | -20 dBFS |
+| Voice at the headset microphone | -49 dBFS | -50 dBFS |
+
+So tip and ring are independent inputs, and an ordinary three-contact plug works. Both carry **1.885 V DC**, measured with nothing connected.
+
+## Finding 3: edge timing through the jack
+
+A Windows computer played a 1 kHz tone on one channel and 10 pulses per second on the other. Each edge was compared with the tone from the same player. Test edges were 0.22 of full scale with a 15.6 µs rise.
+
+| Measurement | Result |
+|---|---|
+| Edge jitter, matching the whole edge shape | **5.0 ns RMS**, worst 21 ns (596 edges) |
+| Edge jitter, half-height crossing | 34.9 ns RMS, mostly sub-sample position error |
+| Delay step at each of 11 reopens | 6.4 ns sd, largest 14 ns |
+| Same analysis with no reopen | 6.4 ns sd, largest 16 ns |
+| Slow wander over 60 s, both computers' clocks | 24.5 ns RMS |
+
+The analysis was checked on simulated recordings and recovered known delay steps of 42 ns and 5208 ns.
+
+What this does not show:
+
+- the fixed delay through the codec
+- whether that delay changes after a reboot, a replug or a temperature change
+- behaviour over more than a few minutes
+- total clock error, which adds receiver jitter and the NUC's own drift between pulses
+
+## Build plan
+
+**1. Input circuit.** Do not connect the PPS pin directly. A starting point, calculated but not built:
+
+```text
+PPS 3.3 V ── 10 kΩ ──┬── 1 µF film ── tip
+                     1 kΩ
+GND ─────────────────┴──────────────── sleeve
+```
+
+This gives a step of about 0.3 V and draws about 0.3 mA. First measure the input's full-scale voltage and resistance, then adjust.
+
+**2. PPS source.** Use the NEO-M9N. One pulse output should be able to drive both the Pi's GPIO and this light load, which keeps the Pi running as an independent check. The u-blox 7 stick would need soldering and has more jitter.
+
+**3. Daemon.** Adapt the design in `hardware/dmic-pps.md`:
+
+- capture at 192 kHz and use `T_edge = T_sys + (N_edge/fs - T_aud') + constant`
+- match the whole edge against an averaged template
+- send chrony `T_edge - floor(T_edge)` with `pulse = 1`, computed at full precision
+- leave out `lock`; the NTP sources number the seconds
+- repeat the steps in finding 2 after every boot and replug
+
+**4. Trial.** Run it as `noselect` for at least a day and judge jitter from `refclocks.log`.
+
+**5. Fixed delay.** This decides real accuracy. The Pi over the LAN cannot provide it: the round trip is 430 µs, so a constant error could reach about 215 µs. Use a second input fed from the same receiver, such as a borrowed I210, or an oscilloscope method.
+
+**6. PTP.** chrony steers the system clock, `phc2sys` copies it to `ptp0`, and `ptp4l` serves it on `eno1`. Test this together with `hwtimestamp *`, because chrony and `ptp4l` both set the card's timestamp filter.
+
+**If the jack fails:** use the DMIC header, whose converter passed stage 1. After that, an I210-T1 over Thunderbolt.
+
+## Before publishing
+
+- **Earlier work exists.** `ntpd` has long had [audio reference clock drivers](https://www.eecis.udel.edu/~mills/ntp/html/audio.html). A search summary also described a 2009 time-nuts thread that suggests feeding 1PPS to a sound card channel and interpolating to under 1 µs. The original posts could not be opened, so find and read them before citing.
+- **What may be new** is combining this with hardware cross-timestamps, so that the edge time does not depend on software delays. A few searches found no example, which is not proof.
+- **One machine only.** Repeat on another NUC, and on another codec if possible.
+- **Tools:** `hda_xtstamp.c`, `jack_test.sh`, `jack_rec.c`, `jack_timing.py` and `make_timing_wav.py` in `verification/tools/`.
+
+## Repository corrections still to make
+
+- `hardware/dmic-pps.md`: chrony offset sign (review item 1), the time mapping (item 2), the scaling fix (finding 1), and whole-edge matching.
+- `README.md` and `hardware/interfaces.md`: the headset jack can be an input.
+- Remaining items in REVIEW.md. The IRQ pinning advice in `hardware/cir-pps.md` is already corrected.
+
+## Temporary changes still active on the NUC
+
+| Change | How to undo |
+|---|---|
+| Codec model `dell-headset-multi` | Reboot |
+| Mixer levels | After the reboot: `sudo alsactl -f verification/results/03-mixer-before.state restore 0` |
+| Fast polling of the LAN server | `sudo systemctl restart chrony` |
+
+The login screen's `wireplumber` is running again. It has to be stopped before each jack test.
