@@ -1,0 +1,3 @@
+[submodule "jack-ppsd"]
+	path = jack-ppsd
+	url = git@github.com:RudeDude/jack-ppsd.git

@@ -24,15 +24,23 @@ python3 jack-ppsd/trial_check.py
 
 Go ahead if no pulses are missing, or only a few that you can explain, and the "late" column stays within about 10 µs over at least several usable hours.
 
-Then put the suggested number after `offset` in `jack-ppsd/gpsj-chrony.conf`. It now holds `0.000156`, from the first 30 minutes of the trial (before the `ptp4l` test).
+Then put the suggested number after `offset` in `ptp/gpsj-chrony.conf`. It now holds `0.000154`, from the first 5 hours of the trial: 18,500 pulses, none missing, 151.3 to 156.8 µs late over 15 usable blocks.
 
 ## 2. Switch chrony to GPSJ
+
+First turn off the temperature compensation in `chrony.conf`. Its table was fitted from noisy values: a change from 45.5 to 46.5 °C alters the clock's rate by 0.69 ppm at once, but the crystal does not do that. In the trial, each such jump moved the system clock by about 20 µs, 35 µs at worst, until chrony corrected it.
+
+```bash
+sudo sed -i.before-gpsj 's|^tempcomp |#tempcomp |' /etc/chrony/chrony.conf
+```
+
+This keeps the old file as `/etc/chrony/chrony.conf.before-gpsj`. Then build the daemon and install it with the final chrony setting:
 
 ```bash
 gcc -O2 -Wall -Wextra -o jack-ppsd/jack-ppsd jack-ppsd/jack-ppsd.c -lasound -lm
 python3 jack-ppsd/test_ppsd.py
 sudo install -m 755 jack-ppsd/jack-ppsd /usr/local/sbin/
-sudo install -m 644 jack-ppsd/gpsj-chrony.conf /etc/chrony/conf.d/jack-ppsd.conf
+sudo install -m 644 ptp/gpsj-chrony.conf /etc/chrony/conf.d/jack-ppsd.conf
 sudo systemctl restart chrony jack-ppsd
 ```
 
@@ -89,7 +97,7 @@ It should pick the NUC as best master and print offsets.
 
 Starting at boot has never been tested. The NUC routes the LAN, so choose a quiet time. Afterwards, repeat the checks above.
 
-**First check the jack:** `journalctl -b -u jack-ppsd` must show `learnt the pulse shape`. If it shows `cannot open hw:0,0: Device or resource busy`, a desktop sound program has the device. See [Desktop sound programs](../jack-ppsd/README.md#desktop-sound-programs).
+**First check the jack:** `journalctl -b -u jack-ppsd` must show `learnt the pulse shape`. If it shows `cannot open hw:0,0: Device or resource busy`, a desktop sound program has the device. See [Desktop sound programs](../jack-pps.md#desktop-sound-programs).
 
 PTP waits until chrony is synchronised.
 
@@ -134,3 +142,5 @@ Back to the trial setting, where chrony measures the jack but does not follow it
 sudo install -m 644 jack-ppsd/jack-ppsd-chrony.conf /etc/chrony/conf.d/jack-ppsd.conf
 sudo systemctl restart chrony
 ```
+
+The temperature compensation stays off. To turn it on again, remove the `#` before `tempcomp /sys/devices/virtual/thermal/thermal_zone0/temp 300 /etc/chrony/thermal_zone0-temp-comp.points` and restart chrony.

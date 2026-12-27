@@ -39,7 +39,7 @@ frames = floor(T_aud * rate)
 T_aud' = frames/rate + (T_aud - frames/rate) * rate/48000
 ```
 
-The same line was in mainline (`sound/hda/common/controller.c`) on 2026-12-26. One web search found no existing fix. Check the ALSA mailing list before reporting it.
+The same line was in mainline (`sound/hda/common/controller.c`) on 2026-12-26. It is reported on [linux-sound](https://lore.kernel.org/linux-sound/CAKuZNtMOTsmBXOJ4RJp8vLwoPo8qyU3jTs+-AA+7DUahSM8srA@mail.gmail.com/T/#u).
 
 The 2 ns figure shows that the audio and system timestamps agree, probably because both come from one crystal. It is not PPS accuracy.
 

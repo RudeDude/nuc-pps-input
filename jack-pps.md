@@ -1,6 +1,6 @@
 # jack-ppsd: PPS through a headset jack
 
-Times a GNSS pulse-per-second signal on the front headset jack of an Intel NUC7i7BNH and passes it to chrony. All measurements are in the [verification report](../verification/REPORT.md).
+Times a GNSS pulse-per-second signal on the front headset jack of an Intel NUC7i7BNH and passes it to chrony. The program itself is [jack-ppsd](jack-ppsd/README.md), a separate repository. All measurements are in the [verification report](verification/REPORT.md).
 
 **Status, 2026-12-26:** works with real GNSS pulses at 19.5 ns RMS pulse to pulse, receiver included. In the first 69 minutes under chrony it timed 4,103 of 4,103 pulses. Starting after a reboot has not been tested. The jack's fixed delay is not known, so chrony measures the pulse but does not follow it yet.
 
@@ -88,7 +88,7 @@ Then reboot.
 
 ## Before chrony follows it
 
-The steps are in [ptp/README.md](../ptp/README.md). It uses `trial_check.py` to judge the trial and `gpsj-chrony.conf` as the final chrony setting. The reasons:
+The steps are in [ptp/README.md](ptp/README.md). It uses `jack-ppsd/trial_check.py` to judge the trial and [ptp/gpsj-chrony.conf](ptp/gpsj-chrony.conf) as the final chrony setting. The reasons:
 
 1. **Set the fixed delay.** chrony's `offset` option cancels it: if pulses read 156 µs late, use `offset 0.000156`. Matching another clock over the LAN also copies that path's error. A second PPS input fed by the same receiver, such as an Intel I210, would measure it properly.
 2. **Remove `noselect`.** Keep at least one NTP server, because the pulse does not say which second it marks. Do not use chrony's `lock` option for this: `lock` only pairs with another local refclock, not an NTP server.
@@ -97,7 +97,7 @@ The steps are in [ptp/README.md](../ptp/README.md). It uses `trial_check.py` to 
 ## How it works
 
 1. **Connects the jack.** It records briefly from the internal microphone to clear a stale stream number, waits for a plug, selects *Headset Mic*, then *Headphone Mic*. The order matters.
-2. **Timestamps the samples.** ALSA's `LINK_SYNCHRONIZED` timestamps pair the audio clock with the system clock in hardware. The daemon corrects a [driver scaling error](../verification/REPORT.md#finding-1-the-driver-mis-scales-hardware-audio-timestamps-above-48-khz) that affects rates above 48 kHz.
+2. **Timestamps the samples.** ALSA's `LINK_SYNCHRONIZED` timestamps pair the audio clock with the system clock in hardware. The daemon corrects a [driver scaling error](verification/REPORT.md#finding-1-the-driver-mis-scales-hardware-audio-timestamps-above-48-khz) that affects rates above 48 kHz.
 3. **Learns the pulse.** It averages 16 pulses, and works out from the pulse width whether the signal is inverted.
 4. **Times each edge** by comparing its phase with the average, which gives far better resolution than one 5.2 µs sample. It rejects edges with the wrong shape or spacing.
 5. **Sends chrony** how far past the second the system clock read.

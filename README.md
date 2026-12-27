@@ -42,7 +42,7 @@ The method, every measurement and the caveats are in the [verification report](v
 
 | Approach | Jitter | Cost / effort | Status |
 |---|---|---|---|
-| **[Front headset jack](jack-ppsd/README.md)**<br>PPS through two resistors into the ALC283, timed by `jack-ppsd` | **~20 ns RMS, measured** (receiver included). Fixed delay unknown | Under $5. No case opening, no kernel module | **Working, on trial** |
+| **[Front headset jack](jack-pps.md)**<br>PPS through two resistors into the ALC283, timed by `jack-ppsd` | **~20 ns RMS, measured** (receiver included). Fixed delay unknown | Under $5. No case opening, no kernel module | **Working, on trial** |
 | **NTP from a LAN Stratum 1 server**, hardware timestamps on `eno1` | ~11 µs measurement std-dev on a quiet network. A constant error up to ~215 µs would not show | Free | **In use** |
 | **[Internal DMIC header](hardware/dmic-pps.md)**<br>Logic circuit injects a step on `DMIC_DAT` | Not measured. Its timestamps passed the same test as the jack's | $2-5. Case opened, no board soldering | Backup if the jack fails |
 | **[Thunderbolt 3 enclosure + Intel I210-T1](hardware/thunderbolt-ptp-pps.md)**<br>PPS latched in the card's own clock | Tens of ns at the card, ~1-5 µs to the system clock | $115-450. Stock drivers | Not tried. Could also measure the jack's fixed delay |
@@ -72,7 +72,8 @@ If the NUC takes time from a PTP grandmaster, do not let `phc2sys` and `chronyd`
 
 | Document | Contents |
 |---|---|
-| [jack-ppsd/](jack-ppsd/README.md) | **How to build the input**, the daemon, its tests and the boot files |
+| [jack-pps.md](jack-pps.md) | **How to build the input** on this NUC: wiring, codec setting, install |
+| [jack-ppsd/](jack-ppsd/README.md) | The daemon, its tests and the boot files. Its own repository, [RudeDude/jack-ppsd](https://github.com/RudeDude/jack-ppsd) |
 | [ptp/](ptp/README.md) | **Going live**: following the jack as `GPSJ` and serving PTP. Not installed yet |
 | [verification/REPORT.md](verification/REPORT.md) | **What was measured**, with caveats, open questions and next steps |
 | [verification/REVIEW.md](verification/REVIEW.md), [verification/PLAN.md](verification/PLAN.md) | The review of the original designs, and the test plan that followed. Kept as written |
